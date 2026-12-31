@@ -1,0 +1,6 @@
+/// Command line client.
+Package {
+    name: "od_cli"
+    entry: "od_cli.main"
+    caps: [.Env, .Stdio]
+}

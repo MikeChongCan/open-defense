@@ -1,0 +1,213 @@
+# AGENTS.md
+
+Open Defense protects a developer's code and secrets from their own coding agents. Read
+[VISION.md](VISION.md) for the product, its limits and the scope of the first release.
+
+**Status: hello world.** The CLI and the desktop window only show "Hello, world!".
+There is no daemon, sandbox, proxy or scanner yet. Nothing here protects anyone yet.
+
+## Commands
+
+Before you write Blood code, read the skill in `.agents/skills/blood/` (`.claude/skills/blood` links to it).
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH"
+blood pkg fetch                                      # first time only
+blood check && blood lint && blood test              # run before each commit
+blood build od_cli.main -o .build/open-defense
+blood build od_desktop.main -o .build/open-defense-desktop
+.build/open-defense                                  # prints: Hello, world!
+```
+
+`workspace.blood` pins the compiler. The skill is a copy of `share/skill` from that toolchain, plus the MIT license file.
+Replace it when you change the compiler version. Do not edit it by hand.
+
+## Language
+
+Write all documents, code, comments, commit messages and UI source text in English.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| agent | A coding agent CLI, for example Claude Code or Codex |
+| session | One run of one agent |
+| contained | The session runs inside the sandbox, and all its traffic goes through our proxy |
+| uncontained | The agent runs normally. We can read its files, but we cannot enforce anything |
+| event | One recorded fact, with its source: `enforced`, `observed` or `unknown` |
+| finding | A problem reported by a rule or a reviewer, with evidence |
+| peer review | A different agent reads a redacted transcript and findings, and returns findings |
+
+## Stack
+
+| Part | Choice | Reason |
+|---|---|---|
+| Daemon, CLI and desktop app | [Blood](https://github.com/anomalyco/blood) | One language, very few dependencies, and the compiler limits what each package can access |
+| macOS system features | Small Objective-C files, where Blood has no API | Menu bar, login item, notifications |
+| Sandbox and proxy | srt library in a small Node helper | `filterRequest` and the ask callback exist only in the library |
+| Storage | The macOS system SQLite, owned by the daemon | Proven file safety, one writer |
+
+Blood is an owner decision (2026-12-31). It is early pre-alpha, and releases can break our code.
+[Switchblade](https://github.com/anomalyco/switchblade) is the reference app: written in Blood, signed,
+notarized, and it updates itself.
+
+Rules for Blood:
+
+- **Pin the compiler** with `toolchain` and commit `package.lock`. Upgrade in a separate change, and run
+  all tests and the escape test.
+- **Set `caps` on each of our packages.** Without it, a local package can access everything.
+- **Use first-party packages only** (`source: .Blood`). A package from another author needs a review and a
+  written reason here.
+- **`allow_ffi` is not a sandbox.** Native code has all the rights of its process. Keep our own C and
+  Objective-C files small, and review each one.
+- **Use FFI for good open-source Rust, C or C++ libraries** when Blood has no mature equivalent. Prefer
+  this to a new implementation of cryptography, parsers or sandbox code. See the next section.
+- **Do not trust memory safety alone.** The Blood security policy says that its ownership checker still
+  accepts some unsafe programs. Parse hostile files in a separate process with no network and no write
+  access.
+- **No TLS in Blood code.** The Node helper does all TLS. Never use the `*.Unaudited` packages.
+
+### Native libraries through FFI
+
+- Accept a library only if it is maintained, has a compatible license and has a history of security fixes.
+- Call it through a small C ABI. Rust needs an `extern "C"` wrapper crate, and C++ needs an `extern "C"`
+  shim. A Rust panic or a C++ exception must not cross the boundary.
+- Pin the exact version and its SHA-256 (`Ffi.archives`), or build it from source with a lockfile.
+- Put each library in its own Blood package, so that only that package has `ffi`.
+- If it reads hostile input, run it in the scanner process, not in the daemon.
+- Record the library, version, license and reason in this section when you add it. None is in use yet.
+
+Decided against:
+
+- **A fork of Secure Agent:** owner decision (2026-12-31). We build our own app in Blood.
+- **Tauri:** owner decision.
+- **Go with NSGo:** one GUI codebase, but the library started in October 2026 and its API is not stable.
+- **Rust as the main language:** safer today, but it usually brings many more third-party packages. Rust
+  libraries are welcome through FFI. Rust is the fallback if Blood fails the checks below.
+- **Bun for the helper:** the srt README says uploads to a stalled server are buffered without limit
+  under Bun, and tells users to use Node for large uploads.
+- **Our own sandbox:** too much security code to maintain. If srt fails the escape test and cannot be
+  fixed upstream, evaluate [nono](https://github.com/nolabs-ai/nono) (Rust, Apache-2.0) first.
+
+## Processes
+
+```text
+Desktop app ─┐
+             ├─ Unix socket ─ daemon ─ inherited socket ─ srt-host ─ agent (contained)
+CLI ─────────┘                  │                            └─ HTTPS proxy ─ internet
+                             SQLite
+```
+
+- **daemon:** policy, decisions, storage, scanners, peer review. It starts one `srt-host` per session.
+- **srt-host:** starts the sandbox and the proxy, and asks the daemon about each request. It holds no
+  policy. One per session, because srt's `SandboxManager` keeps its state at module level.
+- **CLI and app:** clients only. No policy and no direct database access. For an interactive session, the
+  client relays a private pseudo-terminal, so the agent never gets the user's own terminal.
+
+Define all messages in one schema. Generate the Blood and TypeScript types from it.
+
+## Layout
+
+```text
+source/apps/cli/           od_cli: command line client
+source/apps/desktop/       od_desktop: desktop client
+source/packages/protocol/  od_protocol: shared types, no host access
+.agents/skills/            skills for coding agents
+```
+
+`source/apps/` holds programs. `source/packages/` holds shared libraries. `workspace.blood` finds new
+packages in both folders. Package names start with `od_`.
+
+Planned. Create each folder together with its first working code:
+
+```text
+source/apps/daemon/        policy, sessions, storage
+source/apps/scanner/       hostile file parsers, run as a separate process
+source/srt-host/           Node helper, exact versions and a lockfile
+tests/escape/              sandbox escape tests
+tests/fixtures/            planted skills, hooks, MCP settings and transcripts
+```
+
+## Security rules
+
+A change that breaks one of these rules is a bug, even if all tests pass.
+
+1. **Fail closed.** If the daemon, the helper or a decision is missing, deny. Never start an agent
+   without the sandbox when the user asked for a contained session.
+2. **A contained agent cannot reach its guard.** It must not be able to write our binaries, helper,
+   settings or database, read the certificate key, or connect to the daemon socket. An uncontained agent
+   runs as the user and can drive the CLI, so policy changes need confirmation in the desktop app.
+3. **Deny reads first.** srt allows all reads by default. Deny `/`, then allow the project, the system
+   toolchain and the agent's private home. Denying only the user's home leaves other volumes open.
+4. **Give each agent a private home.** It holds the agent's own login, state and transcripts. The user's
+   real agent settings are never writable from the sandbox.
+5. **Protect files that run later.** In the project, deny writes to `.git/hooks`, `.git/config`, and
+   hook, skill and MCP files. srt protects some of these, but not all.
+6. **Give a clean environment.** Pass only named variables. Never pass the full host environment.
+7. **Never add our certificate to the system trust store.** Give it only to the contained session.
+8. **Do not store request bodies, secrets or tokens.** Redact before data reaches the database or a log.
+9. **All scanned text is hostile.** Never run it, never follow it, and never start an MCP server to scan
+   it. Escape it in the UI.
+10. **Peer review needs clear consent.** Redact first and show the data that will be sent. The reviewer
+    runs contained, without tools, can reach only its model API, and returns data that matches a schema.
+    Its findings never change policy.
+11. **State what is unknown.** If content or a process cannot be seen, record `unknown`. Never show it
+    as safe.
+
+## Facts about srt
+
+From the [srt README](https://github.com/anthropics/sandbox-runtime) and issues, version 0.0.84,
+2026-12-31. srt is a beta research preview. Pin the exact version, and run the escape test after each
+srt or macOS update.
+
+- HTTPS content needs `network.tlsTerminate`, which is experimental. `network.filterRequest` then sees
+  each request.
+- Use `network.refuseOpaqueTunnels` where content must be readable. It also stops SSH through the proxy.
+- `excludeDomains` is for certificate pinning and mTLS. That traffic is allowed or denied by domain only.
+- `srt proxy` has no sandbox. `--control-fd` only updates settings. Neither replaces the library.
+- **DNS leak:** on macOS and Windows, a contained process can still resolve names through the system
+  resolver. Data can leave inside a name lookup, and our proxy does not see it.
+- On macOS, srt uses `sandbox-exec`, which Apple marks as deprecated.
+- A sandbox inside a sandbox fails on macOS
+  ([issue 67](https://github.com/anthropics/sandbox-runtime/issues/67)). Turn off the agent's own sandbox
+  only when ours is confirmed active.
+- `allowAppleEvents` lets the agent start apps outside the sandbox. Keep it off.
+- `enableWeakerNetworkIsolation` opens a possible leak through `trustd`. Keep it off. Some Go tools will
+  then fail to verify certificates.
+- The login Keychain is readable by default, and srt has no setting for the Keychain services
+  ([issue 755](https://github.com/anthropics/sandbox-runtime/issues/755), open). The reported workaround is
+  to deny reads of `~/Library/Keychains`. It is not proven for the data-protection Keychain. The escape
+  test must cover both.
+
+## Where agents keep their files
+
+Agents change these paths. Check the current vendor documents before you edit a parser.
+
+| | Claude Code | Codex |
+|---|---|---|
+| Transcripts | `~/.claude/projects/<project>/<session>.jsonl` | `~/.codex/sessions/` |
+| Skills | `~/.claude/skills`, `.claude/skills` | `~/.agents/skills`, `.agents/skills` |
+| MCP | `~/.claude.json`, `.mcp.json` | `~/.codex/config.toml`, `.codex/config.toml` |
+| Hooks | `settings.json` in `~/.claude` or `.claude` | `hooks.json` or `config.toml` in `~/.codex` or `.codex` |
+
+## Prove these first
+
+The design depends on these points, and none is tested yet.
+
+1. Claude Code and Codex can sign in and work while contained, with a private home and without the login
+   Keychain. Prove this before all other work.
+2. Both accept our certificate for all traffic. An open report says that Codex WebSocket traffic does not
+   ([issue 46489](https://github.com/openai/codex/issues/46489)).
+3. The DNS leak can be closed or detected (see the srt facts).
+4. Long streaming answers work through the proxy without stalls.
+5. A Blood daemon runs for 24 hours under load without a crash or growing memory.
+6. The desktop app works with VoiceOver. Open Blood issues report gaps in virtual lists
+   ([issue 8732](https://github.com/anomalyco/blood/issues/8732)) and text fields
+   ([issue 13635](https://github.com/anomalyco/blood/issues/13635)).
+
+## Tests
+
+- Each security rule needs a test that tries to break it.
+- Test that denied actions fail. Do not test only that allowed actions work.
+- Each scanner rule needs one malicious fixture and one safe fixture.
+- Fixtures use fake secrets only. Never commit a real transcript, key or private path.

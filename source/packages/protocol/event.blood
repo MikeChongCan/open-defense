@@ -1,0 +1,24 @@
+/// Types for recorded events and policy decisions.
+namespace od_protocol
+
+/// How an event was seen. `Unknown` must never be shown as safe.
+@derive(Copy, Eq)
+pub enum Coverage { Enforced, Observed, Unknown }
+
+/// What policy says about a request.
+@derive(Copy, Eq)
+pub enum Decision { Allow, Deny }
+
+/// The decision to apply. A missing answer is a denial.
+pub fn effective(answer: Option<Decision>) -> Decision {
+    answer ?? Decision.Deny
+}
+
+/// The label that every client shows for `coverage`.
+pub fn coverage_label(coverage: Coverage) -> str {
+    match coverage {
+        .Enforced => "enforced",
+        .Observed => "observed",
+        .Unknown => "unknown",
+    }
+}

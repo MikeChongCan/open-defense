@@ -1,0 +1,6 @@
+.blood/
+.build/
+.scratch/
+node_modules/
+*.o
+.DS_Store

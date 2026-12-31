@@ -1,0 +1,23 @@
+/// The `open-defense` command.
+namespace od_cli
+
+const VERSION: str = "0.0.1"
+const USAGE: str = "usage: open-defense [--version]"
+
+/// Runs one command and returns its exit code.
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if args.is_empty() {
+        std.sys.Stdio.write_out("Hello, world!\n")?
+        return 0
+    }
+    if args.len() == 1 && args[0] == "--version" {
+        std.sys.Stdio.write_out("open-defense $VERSION\n")?
+        return 0
+    }
+    std.sys.Stdio.eprintln(USAGE)
+    2
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    run(std.os.args()) ?? 1
+}

@@ -1,0 +1,5 @@
+/// Types that the daemon and its clients share. No host access.
+Package {
+    name: "od_protocol"
+    caps: []
+}

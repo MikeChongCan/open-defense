@@ -1,0 +1,21 @@
+namespace od_cli
+
+test "says hello without arguments" {
+    provide { std.sys.Stdio.Capture } {
+        assert run([])? == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "Hello, world!\n"
+    }
+}
+
+test "prints the version" {
+    provide { std.sys.Stdio.Capture } {
+        assert run(["--version"])? == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "open-defense 0.0.1\n"
+    }
+}
+
+test "an unknown command fails" {
+    provide { std.sys.Stdio.Capture } {
+        assert run(["nope"])? == 2
+    }
+}

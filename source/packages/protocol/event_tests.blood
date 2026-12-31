@@ -1,0 +1,14 @@
+namespace od_protocol
+
+test "a missing answer is denied" {
+    assert effective(.None) == Decision.Deny
+}
+
+test "an explicit answer is kept" {
+    assert effective(.Some(Decision.Allow)) == Decision.Allow
+    assert effective(.Some(Decision.Deny)) == Decision.Deny
+}
+
+test "unknown coverage is labelled unknown" {
+    assert coverage_label(.Unknown) == "unknown"
+}
