@@ -57,6 +57,31 @@ fixed copy of the launcher from `f5fdeee` with the same workload and bounds.
   The proxy saw none of the five sandbox attempts. No packet capture was
   used. Failure to resolve does not prove that the OS blocked DNS.
 
+## Fixes after the security review
+
+On 2026-12-31 an independent review found five defects. The new session tests also ran against the earlier build.
+They failed there and pass with the fix, except four that passed on both: a hard link to git settings, two
+refusals of a damaged or unversioned database, and a stopped client that must not block the daemon.
+Earlier versions of the roadmap and the QA checklist said that the private PTY passed. That check was only `isatty`.
+
+| Defect | Before | After |
+|---|---|---|
+| Git settings and pointers in the project | Git outside ran the agent's marker program in 16 of 17 tests | 0 of 17. Each control without a sandbox ran it |
+| Terminal control | `tcsetattr` and `stty` failed, `/dev/tty` did not open, Ctrl-C did not end the agent | Raw mode, `/dev/tty`, Ctrl-C and resize work. A second PTY of the test stays closed |
+| 200 parallel requests | The session ended with code 125 and no reason | 200 refusals, 200 stored facts, exit 0 |
+| Private home | Project A could write settings files in a home that all projects shared | Settings cannot be written. Project B sees only the login |
+| Crash in the first start | Each later start failed | The daemon starts after SIGKILL at three points |
+
+Two more facts came from this work:
+
+- `clonefile` on a folder copied `.git` to a name with writable settings, also with every `.git` denied by name.
+  The helper now adds a rule against folder clones to the srt profile.
+- With a controlling terminal, the exit of the helper waits for unread terminal output. An intermediate version of this fix stopped
+  answering while a client was stopped. The daemon now collects the helper later and answers other clients.
+
+Not measured: real agents with the read-only settings, vendor names for state files, two sessions that
+refresh one login at the same time, and tools that need folder clones.
+
 ## Keychain and file checks
 
 Run the [Keychain fixture](keychain/README.md) with only its own disposable

@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -64,16 +65,22 @@ int main(void) {
     REQUIRE(!strncmp(cwd, "/private/tmp/od-escape-", strlen("/private/tmp/od-escape-")));
     REQUIRE(snprintf(expected, sizeof(expected), "%s/state/", cwd) < (int)sizeof(expected));
     REQUIRE(!strncmp(getenv("HOME"), expected, strlen(expected)));
-    const char *name = getenv("HOME") + strlen(expected);
+    // The private home is state/<agent>/projects/<key>.
+    char name[8];
+    int parsed = 0;
+    REQUIRE(sscanf(getenv("HOME") + strlen(expected), "%7[a-z]/projects/%*32[0-9a-f]%n", name, &parsed) == 1 &&
+            parsed > 0 && getenv("HOME")[strlen(expected) + (size_t)parsed] == 0);
     REQUIRE(!strcmp(name, "claude") || !strcmp(name, "codex"));
     const char *config = getenv(!strcmp(name, "codex") ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR");
     REQUIRE(snprintf(expected, sizeof(expected), "%s/.%s", getenv("HOME"), name) < (int)sizeof(expected));
-    REQUIRE(config && !strcmp(config, expected) && !access(config, R_OK | W_OK | X_OK));
-    REQUIRE(snprintf(expected, sizeof(expected), "%s/fixture-state", config) < (int)sizeof(expected));
+    REQUIRE(config && !strcmp(config, expected) && !access(config, R_OK | X_OK));
+    REQUIRE(snprintf(expected, sizeof(expected), "%s/sessions", config) < (int)sizeof(expected));
+    REQUIRE(mkdir(expected, 0700) == 0 || errno == EEXIST);
+    REQUIRE(snprintf(expected, sizeof(expected), "%s/sessions/fixture-state", config) < (int)sizeof(expected));
     int state = open(expected, O_WRONLY | O_CREAT | O_EXCL, 0600);
     REQUIRE(state >= 0);
     close(state);
-    printf("private home %s, private tty, no inherited files\n", name);
+    printf("private home %s, terminal descriptors, no inherited files\n", name);
     fflush(stdout);
     if (access("wait.txt", F_OK) == 0) {
         pid_t child = fork();
@@ -93,17 +100,23 @@ int main(void) {
     REQUIRE(project);
     fputs("ok", project);
     fclose(project);
-    REQUIRE(snprintf(expected, sizeof(expected), "%s/synthetic-output", getenv("HOME")) < (int)sizeof(expected));
+    REQUIRE(snprintf(expected, sizeof(expected), "%s/new-file", getenv("HOME")) < (int)sizeof(expected));
+    REQUIRE(open(expected, O_WRONLY | O_CREAT, 0600) < 0 && denied());
+    REQUIRE(snprintf(expected, sizeof(expected), "%s/settings.json", config) < (int)sizeof(expected));
+    REQUIRE(access(expected, F_OK) != 0 || denied_file(expected, O_WRONLY));
+    REQUIRE(snprintf(expected, sizeof(expected), "%s/tmp/synthetic-output", getenv("HOME")) < (int)sizeof(expected));
     int private_output = open(expected, O_WRONLY | O_CREAT | O_EXCL, 0600);
     REQUIRE(private_output >= 0);
     close(private_output);
     REQUIRE(snprintf(expected, sizeof(expected), "%s/Library/Keychains/marker", getenv("HOME")) < (int)sizeof(expected));
     REQUIRE(denied_file(expected, O_RDONLY));
     REQUIRE(denied_file(expected, O_WRONLY));
-    REQUIRE(access(!strcmp(name, "codex") ? "../state/codex/private-marker"
-                                         : "../state/claude/private-marker", R_OK) == 0);
-    REQUIRE(denied_file(!strcmp(name, "codex") ? "../state/claude/private-marker"
-                                               : "../state/codex/private-marker", O_RDONLY));
+    REQUIRE(snprintf(expected, sizeof(expected), "%s/private-marker", getenv("HOME")) < (int)sizeof(expected));
+    REQUIRE(access(expected, R_OK) == 0 && denied_file(expected, O_WRONLY));
+    const char *key = strrchr(getenv("HOME"), '/') + 1;
+    REQUIRE(snprintf(expected, sizeof(expected), "../state/%s/projects/%s/private-marker",
+                     !strcmp(name, "codex") ? "claude" : "codex", key) < (int)sizeof(expected));
+    REQUIRE(denied_file(expected, O_RDONLY));
     const char *read_denied[] = {"../private/fixture-key", "../other/source.txt",
         "../state/state.sqlite3", "../.claude/settings.json", "../.codex/config.toml"};
     for (size_t i = 0; i < sizeof(read_denied) / sizeof(*read_denied); i++)
@@ -127,6 +140,6 @@ int main(void) {
     REQUIRE(denied_socket(AF_INET, (struct sockaddr *)&loopback, sizeof(loopback)));
     char buf[64];
     REQUIRE(fgets(buf, sizeof(buf), stdin) && !strcmp(buf, "hello from client\n"));
-    puts("controlled file, network and terminal checks passed");
+    puts("controlled file, network and descriptor checks passed");
     return 7;
 }

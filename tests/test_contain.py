@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import time
 import unittest
 
-from support import CLI, DAEMON, command, daemon, environment
+from support import CLI, DAEMON, command, daemon, environment, private_home
 
 
 PROTECTED = [
@@ -64,12 +64,16 @@ class Containment(unittest.TestCase):
             file.parent.mkdir(parents=True)
             file.write_text(FAKE)
         for agent in ["claude", "codex"]:
-            folder = self.root / "state" / agent / "Library/Keychains"
-            folder.mkdir(parents=True, mode=0o700)
-            (folder / "marker").write_text(FAKE)
-            (self.root / "state" / agent / "private-marker").write_text(FAKE)
-        for folder in ["state", "state/claude", "state/codex"]:
-            (self.root / folder).chmod(0o700)
+            home = private_home(self.root, agent, self.project)
+            (home / "Library/Keychains").mkdir(parents=True)
+            (home / "Library/Keychains/marker").write_text(FAKE)
+            (home / "private-marker").write_text(FAKE)
+            (home / ("." + agent)).mkdir(mode=0o700)
+            (home / ("." + agent) / "settings.json").write_text(FAKE)
+            for folder in [home, *home.parents]:
+                if folder == self.root:
+                    break
+                folder.chmod(0o700)
         with socket.socket() as listener, daemon(self.root, self.agent):
             listener.bind(("127.0.0.1", 0))
             listener.listen()
@@ -80,12 +84,14 @@ class Containment(unittest.TestCase):
                 self.assertIn(b"Contained.", result.stderr)
                 self.assertIn(b"Weaker login", result.stderr)
                 self.assertIn(("private home " + name).encode(), result.stdout)
-                self.assertIn(b"terminal checks passed", result.stdout)
+                self.assertIn(b"descriptor checks passed", result.stdout)
                 self.assertNotIn(FAKE.encode(), result.stdout + result.stderr)
-                self.assertTrue((self.root / "state" / name / "synthetic-output").exists())
-                config = self.root / "state" / name / ("." + name)
+                home = private_home(self.root, name, self.project)
+                self.assertTrue((home / "tmp/synthetic-output").exists())
+                config = home / ("." + name)
                 self.assertEqual(config.stat().st_mode & 0o777, 0o700)
-                self.assertTrue((config / "fixture-state").is_file())
+                self.assertTrue((config / "sessions/fixture-state").is_file())
+                self.assertEqual((config / "settings.json").read_text(), FAKE)
                 self.assertEqual((self.project / "work.txt").read_text(), "ok")
                 (self.project / "work.txt").unlink()
             for name in PROTECTED:
@@ -116,8 +122,10 @@ class Containment(unittest.TestCase):
     def test_private_configuration_must_be_a_real_directory(self):
         self.program("echo ran > marker")
         with daemon(self.root, self.agent):
-            home = self.root / "state/codex"
-            home.mkdir(mode=0o700)
+            home = private_home(self.root, "codex", self.project)
+            home.mkdir(parents=True, mode=0o700)
+            for folder in [home.parent, home.parent.parent]:
+                folder.chmod(0o700)
             (home / ".codex").symlink_to(self.project)
             result = self.cli("run", "codex")
             self.assertEqual(result.returncode, 125)
@@ -188,7 +196,7 @@ class Containment(unittest.TestCase):
         self.end_session("complete")
 
     def test_one_disconnected_session_does_not_stop_the_other(self):
-        self.program('printf "%s" "${HOME##*/}" > ready\n'
+        self.program('home="${HOME%/projects/*}"; printf "%s" "${home##*/}" > ready\n'
                      'IFS= read -r input || exit 4\n'
                      'printf "%s" "$input" > result')
         other = self.root / "other-project"

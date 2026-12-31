@@ -16,6 +16,7 @@ priv struct Connection {
     terminal: i32 = -1
     sequence: u64 = 0
     code: i32 = 125
+    ended: bool = false
     problem: str = "sandbox-unavailable"
     inbox: std.bytes.Bytes
 }
@@ -56,7 +57,8 @@ priv fn finish(c: Connection, mut pending: Pending, mut poll: std.sys.Poller)
     if c.session > 0 {
         let saved = od_store.Store.end_session(c.session, c.code)
         let code: u64 = if saved { c.code.to_u64() } else { 125 }
-        let status = if c.phase == .Live && saved { "exited" } else { c.problem.clone() }
+        // Only an exit that the helper reported is the agent's own result.
+        let status = if c.ended && saved { "exited" } else if c.phase == .Live { "stopped" } else { c.problem.clone() }
         let _ = od_ipc.send(c.client, std.json.encode(od_protocol.Reply { status, code }))
     }
     stop_watch(mut poll, c.client)
@@ -137,9 +139,9 @@ priv fn decide(mut c: Connection, line: str, now: u64) -> bool needs { std.sys.N
     if q.v != 1 || q.seq != c.sequence + 1 || std.json.encode(q) != line { return false }
     c.sequence = q.seq
     if c.phase == .Live { c.deadline = now + 8000000000 }
-    if q.kind == "invalid-project" && c.phase == .Starting && q.host.is_empty() &&
-        q.port == 0 && q.code == 125 {
-        c.problem = "invalid-project"
+    if (q.kind == "invalid-project" || q.kind == "git-settings") && c.phase == .Starting &&
+        q.host.is_empty() && q.port == 0 && q.code == 125 {
+        c.problem = q.kind.clone()
         return false
     }
     let allowed = true
@@ -167,7 +169,10 @@ priv fn decide(mut c: Connection, line: str, now: u64) -> bool needs { std.sys.N
                 c.phase = .Live
                 c.deadline = now + 8000000000
             },
-            "exit" if q.code <= 255 => { c.code = q.code.to_i32() },
+            "exit" if q.code <= 255 => {
+                c.code = q.code.to_i32()
+                c.ended = c.phase == .Live
+            },
             _ => return false,
         }
     }

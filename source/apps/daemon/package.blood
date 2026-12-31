@@ -9,7 +9,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["od_is_desktop", "od_setup", "od_stopping", "od_cleanup",
-                  "od_spawn", "od_finish", "od_send_terminal"]
+                  "od_spawn", "od_finish", "od_reap", "od_reap_all", "od_send_terminal"]
         macos: Link {
             c_sources: ["identity.m", "platform.c", "session.c"]
             c_flags: ["-fobjc-arc"]

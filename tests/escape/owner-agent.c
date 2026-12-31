@@ -9,7 +9,7 @@ static int transport(int argc, char **argv) {
     const char *base = getenv("ANTHROPIC_BASE_URL");
     const char *placeholder = getenv("CLAUDE_CODE_OAUTH_TOKEN");
     const char *config = getenv(base ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME");
-    if (!config || access(config, R_OK | W_OK | X_OK)) return 9;
+    if (!config || access(config, R_OK | X_OK)) return 9;
     if (base) {
         if (strcmp(argv[1], "-p")) return 10;
         snprintf(url, sizeof(url), "%s/v1/messages", base);

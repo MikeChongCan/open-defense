@@ -27,15 +27,23 @@ priv fn execute(cmd: od_protocol.Command) -> u8
         },
         "running" if cmd.op == "run" => {
             std.sys.Stdio.eprintln("Contained. DNS coverage unknown. WebSocket upgrades denied. Account checks unavailable.")
+            std.sys.Stdio.eprintln("Git folders are read-only, so the agent cannot commit. Read the diff, then commit outside.")
             std.sys.Stdio.eprintln("Weaker login. This agent can read and send its own private-home token.")
             if !Terminal.relay(fd) { return failure("Private terminal disconnected. Session stopped.") }
             let result = od_ipc.response(fd)
+            if result.status == "exited" && result.code == 125 {
+                return failure("Session ended with code 125. The agent returned it, or the sandbox check failed.")
+            }
             if result.status == "exited" && result.code <= 255 { return result.code.to_u8() }
-            return failure("Session stopped. The daemon or sandbox failed.")
+            if result.status == "stopped" {
+                return failure("Session stopped. The helper failed or did not answer in time.")
+            }
+            return failure("Session stopped. The daemon failed or is unavailable.")
         },
         "missing-agent" => return failure("Agent executable unavailable. No agent started."),
         "missing-helper" => return failure("Sandbox startup failed. The bundled helper or Node executable is missing."),
         "invalid-project" => return failure("Sandbox startup failed. Choose a separate project outside the guard and private settings."),
+        "git-settings" => return failure("Sandbox startup failed. The git settings of this project could not be read."),
         "private-home" => return failure("Sandbox startup failed. A private home or temporary folder is unavailable."),
         "sandbox-unavailable" => return failure("Sandbox startup failed. Check srt and the session certificate. No agent retry."),
         _ => return failure("Request refused or daemon disconnected."),

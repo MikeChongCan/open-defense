@@ -52,6 +52,7 @@ priv fn serve(listener: i32, mut poll: std.sys.Poller) -> bool
                 }
             }
         }
+        Darwin.reap()
         let now = std.sys.Clock.now()
         let expired: Vec<u64> = []
         for id in clients.keys_view() {
@@ -67,6 +68,7 @@ priv fn serve(listener: i32, mut poll: std.sys.Poller) -> bool
     for id in clients.keys_view() {
         if clients.get_view(id) is .Some(c) { finish(c, mut pending, mut poll) }
     }
+    Darwin.reap_all()
     Darwin.stopping()
 }
 

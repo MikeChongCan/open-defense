@@ -8,4 +8,6 @@ priv extern service Darwin {
     fn spawn(state: [u8], project: [u8], binary: [u8], agent: i32, mut channel: i32, mut terminal: i32) -> i32 = "od_spawn"
     fn send_terminal(client: i32, terminal: i32) -> bool = "od_send_terminal"
     fn finish(pid: i32) = "od_finish"
+    fn reap() = "od_reap"
+    fn reap_all() = "od_reap_all"
 }

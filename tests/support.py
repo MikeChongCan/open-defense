@@ -1,5 +1,6 @@
 """Test daemons never see a developer's home, agent settings or terminal."""
 from contextlib import contextmanager
+import hashlib
 import json
 from pathlib import Path
 import socket
@@ -35,6 +36,11 @@ def command(root, op, agent="", mode="", project="", ticket="", **extra):
         client.sendall(json.dumps(frame, separators=(",", ":")).encode() + b"\n")
         with client.makefile("rb") as reader:
             return json.loads(reader.readline(512))
+
+
+def private_home(root, agent, project):
+    key = hashlib.sha256(str(project).encode()).hexdigest()[:32]
+    return root / "state" / agent / "projects" / key
 
 
 @contextmanager

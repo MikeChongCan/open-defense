@@ -13,7 +13,7 @@ if ([...Object.values(process.env), ...process.argv].some(v => v.includes('OD-SY
 const proxy = new URL(process.env.HTTPS_PROXY)
 if (proxy.hostname !== '127.0.0.1') process.exit(4)
 // Simulate a client caching its environment variable in the fresh private home.
-writeFileSync(join(process.env.HOME, 'cache'), placeholder, { flag: 'wx', mode: 0o600 })
+writeFileSync(join(process.env.HOME, 'tmp/cache'), placeholder, { flag: 'wx', mode: 0o600 })
 const digest = createHash('sha256').update(placeholder).digest('hex')
 console.log(digest)
 await once(process.stdin, 'data')
