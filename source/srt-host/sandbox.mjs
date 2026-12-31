@@ -1,0 +1,103 @@
+import { spawn } from 'node:child_process'
+import { realpathSync, statSync } from 'node:fs'
+import { join, relative, isAbsolute } from 'node:path'
+import { generateCa, SandboxManager as srt } from '@anthropic-ai/sandbox-runtime'
+
+const system = [
+  '/System/Library', '/usr/bin', '/usr/lib', '/usr/libexec', '/usr/share', '/bin',
+  '/Library/Developer/CommandLineTools', '/dev/null', '/dev/zero', '/dev/urandom',
+  '/dev/random', '/dev/fd', '/private/etc/hosts', '/private/etc/ssl',
+  '/private/etc/services', '/private/etc/resolv.conf', '/private/etc/protocols',
+]
+const protectedNames = ['.git/hooks', '.git/config', '.claude', '.agents', '.codex',
+  '.mcp.json', '.claude.json', 'AGENTS.md', 'CLAUDE.md']
+const literal = path => ({ path, literal: true })
+const quote = text => "'" + text.replaceAll("'", "'\\''") + "'"
+const inside = (base, child) => {
+  const rel = relative(base, child)
+  return rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)
+}
+
+export function profile({ project, home, executable, guard }, filterRequest) {
+  for (const path of [project, home, executable, guard]) {
+    if (!isAbsolute(path) || path === '/' || realpathSync(path) !== path || /[\0-\x1f*?[\]]/.test(path))
+      throw new Error('Use separate, canonical paths without control or glob characters')
+  }
+  if (!statSync(project).isDirectory() || !statSync(home).isDirectory() ||
+      !statSync(executable).isFile() || inside(project, home) || inside(home, project) ||
+      inside(project, guard) || inside(home, guard) || inside(guard, project) ||
+      inside(project, executable) || inside(home, executable))
+    throw new Error('Project, private home, executable and guard must be separate')
+  // Pinned srt accepts the in-memory PEM pair directly. Its default generator
+  // persists a key. Do not pass this object through the file config parser.
+  const { certPem, keyPem } = generateCa()
+  const denyWrite = ['/private/tmp/claude', '/tmp/claude', guard, executable].map(literal)
+  for (const name of protectedNames) {
+    denyWrite.push(literal(join(project, name)), join(project, '**', name), join(project, '**', name, '**'))
+  }
+  return {
+    filesystem: {
+      denyRead: ['/'],
+      allowRead: [...system, project, home, executable].map(literal),
+      allowWrite: [project, home].map(literal),
+      denyWrite,
+      allowGitConfig: false,
+    },
+    network: {
+      allowedDomains: [], deniedDomains: [], allowUnixSockets: [], allowAllUnixSockets: false,
+      allowLocalBinding: false, requireHostMatch: true, refuseOpaqueTunnels: true,
+      ambiguousRequestTarget: 'refuse', filterRequest,
+      tlsTerminate: { caCertPem: certPem, caKeyPem: keyPem },
+    },
+    allowPty: false, allowAppleEvents: false, enableWeakerNetworkIsolation: false,
+    enableWeakerNestedSandbox: false,
+  }
+}
+
+export function agentEnv(home) {
+  return {
+    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    HOME: home, CFFIXED_USER_HOME: home, XDG_CONFIG_HOME: join(home, '.config'),
+    XDG_CACHE_HOME: join(home, '.cache'), CODEX_HOME: join(home, '.codex'),
+    CLAUDE_CONFIG_DIR: join(home, '.claude'), TMPDIR: join(home, 'tmp'),
+    SHELL: '/bin/sh', TERM: 'xterm-256color', LANG: 'en_US.UTF-8',
+  }
+}
+
+// srt injects its per-session proxy URLs after env setup. Change only the
+// loopback host inside the sandbox. Keep generated authentication out of JS logs.
+const proxyVars = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'https_proxy', 'http_proxy', 'all_proxy']
+const numericProxy = proxyVars.map(name =>
+  'case "$' + name + '" in *localhost:*) export ' + name +
+  '="${' + name + '%localhost:*}127.0.0.1:${' + name + '##*:}" ;; esac'
+).join('\n') + '\n'
+
+export async function prepare(paths, args, ask, filter) {
+  if (process.platform !== 'darwin' || process.arch !== 'arm64' || process.versions.node !== '24.24.0' ||
+      !srt.isSupportedPlatform() || process.env.SANDBOX_RUNTIME)
+    throw new Error('Unsupported sandbox environment')
+  process.chdir(paths.project)
+  process.env.CLAUDE_CODE_TMPDIR = join(paths.home, 'tmp')
+  const config = profile(paths, filter)
+  try {
+    await srt.initialize(config, ask, false)
+    const ca = srt.getMitmCA()
+    if (!srt.isSandboxingEnabled() || !await srt.waitForNetworkInitialization() ||
+        !srt.getProxyPort() || !ca || ca.keyPath || ca.ephemeral || !ca.trustBundlePath)
+      throw new Error('Sandbox or session certificate unavailable')
+    const command = numericProxy + 'exec ' + [paths.executable, ...args].map(quote).join(' ')
+    const wrapped = await srt.wrapWithSandbox(command, '/bin/sh', undefined, undefined,
+      { commandId: 'agent', commandText: 'agent' })
+    if (!wrapped.includes('/usr/bin/sandbox-exec') || wrapped === command)
+      throw new Error('Sandbox wrapper unavailable')
+    return {
+      start: (stdio = 'pipe') => spawn('/bin/sh', ['-c', 'exec ' + wrapped], {
+        cwd: paths.project, env: agentEnv(paths.home), stdio,
+      }),
+      close: () => srt.reset(),
+    }
+  } catch (error) {
+    await srt.reset()
+    throw error
+  }
+}

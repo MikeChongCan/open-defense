@@ -12,8 +12,8 @@ Mark a part as done only when each check in "Done when" passes on a real Mac.
 
 | # | Part | Needs | Status |
 |---|---|---|---|
-| 0 | Workspace, CLI, desktop hello world and CI | - | Both clients build locally. CI run pending. Desktop window needs QA Mac. |
-| 1 | Proof that the design works | 0 | not started |
+| 0 | Workspace, CLI, desktop hello world and CI | - | Both clients build locally. GitHub billing blocked CI. Window needs QA Mac. |
+| 1 | Proof that the design works | 0 | [In progress](tests/proof/RESULTS.md). Blood load and HTTPS stream running. WebSocket refused. Sign-in needs owner. VoiceOver needs QA Mac. |
 | 2 | Sandbox helper (`srt-host`) | 1 | not started |
 | 3 | Daemon | 2 | not started |
 | 4 | Contain: run an agent in the sandbox | 2, 3 | not started |

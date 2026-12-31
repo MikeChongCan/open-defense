@@ -3,8 +3,8 @@
 Open Defense protects a developer's code and secrets from their own coding agents. Read
 [VISION.md](VISION.md) for the product, its limits and the scope of the first release.
 
-**Status: hello world.** The CLI and the desktop window only show "Hello, world!".
-There is no daemon, sandbox, proxy or scanner yet. Nothing here protects anyone yet.
+**Status: design proofs.** See [ROADMAP.md](ROADMAP.md). The desktop proof uses synthetic events.
+Do not use this build to protect real data.
 
 ## How we work
 
@@ -172,6 +172,12 @@ srt or macOS update.
 
 - HTTPS content needs `network.tlsTerminate`, which is experimental. `network.filterRequest` then sees
   each request.
+- On the pinned version, supply `generateCa()` output as `caCertPem` and `caKeyPem`
+  directly to the library. The default ephemeral option writes a private key to disk.
+  Recheck this contract on upgrades. The agent receives only the public trust bundle.
+- Use the numeric loopback address for the local proxy. Name lookup can fail under the read policy.
+- srt 0.0.84 refuses WebSocket upgrades before the request filter. Keep them denied.
+  Report the content and account as unknown. Verify HTTPS fallback with each agent.
 - Use `network.refuseOpaqueTunnels` where content must be readable. It also stops SSH through the proxy.
 - `excludeDomains` is for certificate pinning and mTLS. That traffic is allowed or denied by domain only.
 - `srt proxy` has no sandbox. `--control-fd` only updates settings. Neither replaces the library.
@@ -202,7 +208,7 @@ Agents change these paths. Check the current vendor documents before you edit a 
 
 ## Prove these first
 
-The design depends on these points, and none is tested yet.
+See [measured results](tests/proof/RESULTS.md) for the current evidence.
 
 1. Claude Code and Codex can sign in and work while contained, with a private home and without the login
    Keychain. Prove this before all other work.

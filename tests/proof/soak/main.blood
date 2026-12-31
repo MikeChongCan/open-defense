@@ -1,0 +1,40 @@
+namespace od_soak
+
+
+@derive(std.Json)
+priv struct Event {
+    sequence: u64,
+    session: str,
+    destination: str,
+    method: str,
+    path: str,
+    bytes: u64,
+    decision: str,
+    source: str,
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, std.NotFound } {
+    provide { std.sys.Host } {
+        let reader = std.io.StdinLineReader.new(std.io.Options.bounded(512))
+        loop (expected: u64 = 1, recent: Vec<Event> = Vec.with_capacity(256)) {
+            let .Some(line) = reader.next_line()? else {
+                std.sys.Stdio.write_out("done ${expected - 1}\n")?
+                return 0
+            }
+            let event = std.json.decode<Event>(line)?
+            if event.sequence != expected {
+                std.sys.Stdio.write_out("sequence error\n")?
+                return 2
+            }
+            let slot = (expected - 1) % 256
+            if recent.len() == 256 {
+                let _ = recent.replace(slot, move event)?
+            } else {
+                recent.push(move event)
+            }
+            let stored = recent[slot]
+            std.sys.Stdio.write_out("${stored.sequence} ${stored.bytes}\n")?
+            continue(expected + 1, move recent)
+        }
+    }
+}

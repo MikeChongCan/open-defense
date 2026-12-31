@@ -1,0 +1,5 @@
+Package {
+    name: "od_soak"
+    entry: "od_soak.main"
+    caps: [.Stdio]
+}
