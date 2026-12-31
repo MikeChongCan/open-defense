@@ -1,0 +1,13 @@
+/// The daemon's SQLite storage. Only this package links SQLite.
+Package {
+    name: "od_store"
+    caps: []
+    test_caps: [.Env, .Fs, .Process]
+    ffi: Ffi {
+        symbols: [
+            "od_store_open", "od_store_close", "od_store_policy", "od_store_revision",
+            "od_store_confirm", "od_store_begin", "od_store_fact", "od_store_end_session"
+        ]
+        macos: Link { c_sources: ["store.c"], libs: ["sqlite3"] }
+    }
+}

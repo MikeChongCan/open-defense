@@ -80,7 +80,9 @@ Rules for Blood:
 - Pin the exact version and its SHA-256 (`Ffi.archives`), or build it from source with a lockfile.
 - Put each library in its own Blood package, so that only that package has `ffi`.
 - If it reads hostile input, run it in the scanner process, not in the daemon.
-- Record the library, version, license and reason in this section when you add it. None is in use yet.
+- Record the library, version, license and reason in this section when you add it. The daemon links macOS system SQLite through `od_store` (3.54.0 on the proof Mac,
+  public domain). Apple supplies the system version. It is used for durable transactions,
+  fixed policy and event metadata, and crash recovery. No SQLite archive is bundled.
 
 Decided against:
 
