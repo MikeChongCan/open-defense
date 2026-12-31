@@ -31,7 +31,8 @@ Run `blood check --frozen && blood lint --frozen && blood test --frozen` before
 each commit. Run `.build/srt-host/node source/packages/protocol/generate.mjs`
 after a change to `schema.json`. CI checks that the generated files match.
 The build generates a launchd property list in `.build/`. It does not install
-or register a login job. See [the QA checks](tests/proof/RESULTS.md).
+or register a login job. See [the proof results](tests/proof/RESULTS.md)
+and [the containment and QA checks](tests/escape/README.md).
 
 `workspace.blood` pins the compiler. The skill is a copy of `share/skill` from that toolchain, plus the MIT license file.
 Replace it when you change the compiler version. Do not edit it by hand.

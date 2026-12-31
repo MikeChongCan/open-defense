@@ -164,3 +164,18 @@ a symlink there did not stop a stand-in. Both tests failed. The daemon now
 checks a private 0700 directory for the selected CLI before launch. Both
 stand-ins wrote a synthetic state file there and the symlink test stopped
 before the program ran. The owner transport fixture uses fresh directories too.
+
+## Repeated stream checks
+
+Use the same Mac, 1 Hz workload and 2,000 ms delay limit for each run.
+
+- After the startup read check, the 14:02:32 to 14:32:33 UTC run delivered
+  all 1,800 records in order. The largest delay was 4.38 ms.
+- With both Keychain directories denied, the 14:13:57 to 14:43:57 UTC stream
+  delivered all 1,800 records in order, with a maximum delay of 3.17 ms.
+  The launcher changed while it was running and reported a shell parse error
+  after the stream. The temporary directory was cleaned. Exclude this run
+  from the acceptance result.
+- Repeat with the unchanged launcher and helper from the build with fresh
+  configuration directories. Require a clean exit in addition to the stream
+  assertions.
