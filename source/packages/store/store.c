@@ -85,6 +85,37 @@ static bool check_sidecars(int dir, const char *name, bool fresh)
     return true;
 }
 
+// SQLite discards the journal of an empty file. Allow that only if the journal
+// says that the database was empty before the interrupted transaction.
+static bool journal_of_new_file(int dir, const char *name)
+{
+    char filename[NAME_MAX + 1];
+    int len = snprintf(filename, sizeof(filename), "%s-journal", name);
+    if (len < 0 || (size_t)len >= sizeof(filename)) {
+        return false;
+    }
+    int fd = openat(dir, filename, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        return errno == ENOENT;
+    }
+    // Bytes 16 to 19 of a rollback journal hold the original page count.
+    unsigned char header[20];
+    ssize_t count = pread(fd, header, sizeof(header), 0);
+    close(fd);
+    return count >= 0 && (count < (ssize_t)sizeof(header) ||
+                          memcmp(header + 16, "\0\0\0\0", 4) == 0);
+}
+
+// A first start can stop before the schema is committed. SQLite has already
+// rolled the file back here. No table, version, owner or data page may remain.
+static bool provably_empty(void)
+{
+    return scalar("PRAGMA user_version", 0, 0) == 0 &&
+           scalar("PRAGMA application_id", 0, 0) == 0 &&
+           scalar("SELECT count(*) FROM sqlite_schema", 0, 0) == 0 &&
+           scalar("PRAGMA page_count", 0, 0) <= 1 && scalar("PRAGMA page_count", 0, 0) >= 0;
+}
+
 void od_store_close(void)
 {
     if (db != NULL) {
@@ -125,7 +156,8 @@ bool od_store_open(const uint8_t *path, size_t len)
             ready = errno == EEXIST;
         }
         ready = ready && check_sidecars(dir, name, fresh) &&
-                fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && private_file(&st);
+                fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && private_file(&st) &&
+                (st.st_size > 0 || journal_of_new_file(dir, name));
         size_t parent_len = strlen(filename);
         int appended = snprintf(filename + parent_len, sizeof(filename) - parent_len, "/%s", name);
         ready = ready && appended > 0 && (size_t)appended < sizeof(filename) - parent_len;
@@ -142,8 +174,7 @@ bool od_store_open(const uint8_t *path, size_t len)
               sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, NULL) == SQLITE_OK &&
               exec_sql("PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=DELETE;"
                        "PRAGMA foreign_keys=ON; PRAGMA synchronous=EXTRA; PRAGMA fullfsync=ON; BEGIN EXCLUSIVE;") &&
-              (fresh ? (scalar("PRAGMA user_version", 0, 0) == 0 && exec_sql(schema))
-                     : scalar("PRAGMA user_version", 0, 0) == 1) &&
+              (scalar("PRAGMA user_version", 0, 0) == 1 || (provably_empty() && exec_sql(schema))) &&
               scalar("SELECT value FROM revision WHERE id=1", 0, 0) >= 0 &&
               scalar("SELECT count(*) FROM policy WHERE agent IN (1,2) AND mode IN (0,1)", 0, 0) == 2 &&
               exec_sql("UPDATE session SET ended_at=unixepoch() WHERE ended_at IS NULL; COMMIT;");

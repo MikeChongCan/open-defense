@@ -16,7 +16,13 @@ test "store persists policy and ends interrupted sessions on startup" {
         assert !std.sys.Fs.exists(filename)?
         let blank = temp.join("blank.sqlite3")?
         std.sys.Fs.write(blank, [])?
-        assert !Store.open(std.bytes.of_str(blank))
+        assert Store.open(std.bytes.of_str(blank))
+        assert Store.revision() == 0
+        Store.close()
+        let foreign = temp.join("foreign.sqlite3")?
+        std.sys.Fs.write(foreign, std.bytes.of_str("not a database"))?
+        assert !Store.open(std.bytes.of_str(foreign))
+        assert std.sys.Fs.read(foreign)? == std.bytes.of_str("not a database")
         assert Store.open(path)
         assert !Store.open(path)
         assert Store.revision() == 0
