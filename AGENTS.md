@@ -190,20 +190,33 @@ this rule to make commits work.
 - Deny every `.git` by name, at any depth, in the project and in the private home. `extendProfile` denies each
   `HEAD`, but an existing folder with that name, for example `components/Head`, stays writable. A folder is
   a repository for git only if it has one of these. A repository built in the home could be moved.
+- `.claude/worktrees/<name>` holds a full checkout, so its files are project files. The protected names in it stay
+  denied. `claudeFolder` in `names.mjs` makes this rule.
 - APFS ignores letter case and also folds some other letters. `.huſky` opens `.husky`. Seatbelt compares
   bytes. `names.mjs` makes a rule for each spelling.
-- One rule covers each path that git or an agent loads: protect every link on the way, each part that does not
-  exist yet, and the final target. A folder includes its contents, and the links in it are followed in the same
-  way. srt also pins the parent folders of a rule. `Protection` in `links.mjs` does this. Do not add a second method.
+- One rule covers each path that git or an agent loads: protect every symbolic link on the way, each part that does not
+  exist yet, and the final target. A folder includes its contents, and the symbolic links in it are followed in the same
+  way. Parent folders of a protected path cannot be moved. `Protection` in `links.mjs` does this. Do not add a second method.
+- Do not add one srt rule for each path. The profile then becomes too slow to start. `pathFilters` in `names.mjs` puts
+  existing paths into a few patterns. Skip a path that a name rule covers. Above 2,000 paths, `Protection` closes
+  the crowded folders as a whole, or no agent starts.
+- A protected file can have more hard links. The scan compares file numbers and protects the other names in the
+  project. It does this only if a protected file has a link count above 1.
 - `git.mjs` gives it the folder and common folder of each repository, `core.hooksPath`, each settings file that git can
   include (also if an `includeIf` is not active now), and the agent files. It starts from the project and from the
-  repositories that contain it. It runs `git config --list` from `/`, which only parses files. If something cannot be
+  repositories that contain it, and it scans the largest of them. It does not scan a repository that is the account home
+  or contains it.
+  It also follows symbolic links in `~/.claude`, `~/.codex` and `~/.agents`. It reads names and link targets there, never
+  file contents. The account home comes from the OS. `OD_ACCOUNT_HOME` replaces it for tests only. Each test must set it. It runs `git config --list` from `/`, which only parses files. If something cannot be
   read or resolved, no agent starts, and the user sees the reason.
 - The scan reads each folder of the project, in parallel. It has 9 seconds. A larger project does not start.
 - `clonefile` on a folder copies a `.git` without a check on the names in it. srt has no setting for this.
   `extendProfile` in `sandbox.mjs` adds a deny rule. A program that needs folder clones must copy files.
-- Other files that run later stay writable, for example package scripts, a Makefile, CI files, and a filter or
-  monitor program that the user's git settings name. The user must read the diff.
+- Other files that run later stay writable, for example package scripts, a Makefile, CI files, a script that a hook
+  calls, a file that an instruction file imports with `@path`, and a filter or monitor program that the user's git
+  settings name. The user must read the diff.
+- macOS `mktemp` without a template uses a folder that all programs of the user share. Keep it closed. `tools.mjs` puts
+  a replacement in the private home. The agent cannot change it.
 
 ## The private terminal
 

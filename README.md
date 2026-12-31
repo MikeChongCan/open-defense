@@ -18,10 +18,21 @@ written in [Blood](https://github.com/anomalyco/blood).
 - A contained agent cannot create a file or folder with the name `HEAD`, in any letter case, because git treats
   a folder with that file as a repository. An existing folder with that name stays writable. The agent also
   cannot clone a whole folder with `clonefile`.
-- If a git hook, a git settings file or an agent settings file is a link into the project, its target is read-only
-  too. The session does not start if such a link cannot be resolved or leads to the whole project.
-- Other files that an instruction file imports, for example with `@docs/rules.md`, stay writable. The same is true for
-  programs that a hook starts.
+- A contained agent cannot create, change or remove a file or folder with a protected name, for example `CLAUDE.md`,
+  `AGENTS.md`, `.claude` or `.husky`. This includes installed packages. A clean reinstall of a package that contains
+  `CLAUDE.md` fails. Do it outside the sandbox.
+- If a git hook, a git settings file or an agent settings file is a symbolic link into the project, its target is
+  read-only too. Its hard links in the project are also read-only. This includes symbolic links in `~/.claude`, `~/.codex`
+  and `~/.agents`, and in the repository that contains the project. The session does not start if such a symbolic link
+  cannot be resolved, leads to the whole project, or if there are too many different targets.
+- A worktree in `.claude/worktrees` is writable. Its `.git`, `.claude` and other protected names are not. The agent
+  cannot create a worktree, because `.git` is read-only.
+- `mktemp` uses a temporary folder of the session. `/usr/bin/mktemp` without a template, and other programs that use only
+  the shared macOS temporary folder, fail.
+- **These files stay writable and can run or steer an agent later:** files that an instruction file imports, for example
+  with `@docs/rules.md`, scripts that a hook calls, and programs that git settings name.
+- Symbolic links from other places in your home, for example shell files or another agent settings folder, are not checked.
+- If the database of Open Defense is deleted, the next start creates a new one with the default policy. You get no warning.
 - Agent settings, hooks, skills, plugins and MCP servers in the private home are read-only. Each project has its
   own private home and its own login, so you sign in once for each project. The real agents are not yet tested
   with this.

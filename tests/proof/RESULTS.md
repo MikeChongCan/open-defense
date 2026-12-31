@@ -77,8 +77,8 @@ ran against that earlier build first. Those for the gaps failed there and pass n
 
 | Gap in the first fixes | Before | After |
 |---|---|---|
-| Link from a git hook, hooks folder or settings file into the project | Git outside ran the marker in all 9 tests of this type | 0 of 9. Each control ran it |
-| Link from an agent file with another name | The planted text was readable in 5 of 9 link types, and from a folder above the project | 0 of 9 |
+| Symbolic link from a git hook, hooks folder or settings file into the project | Git outside ran the marker in all 9 tests of this type | 0 of 9. Each control ran it |
+| Symbolic link from an agent file with another name | The planted text was readable in 5 of 9 link types, and from a folder above the project | 0 of 9 |
 | Shared login file | A login of project B was present in project A | Each project has only its own login |
 | `AGENTS.override.md` and plugin folders in the project | Writable | Not writable |
 | Project path with `file-clone` | No start | Starts. A folder named `Head` stays writable |
@@ -87,6 +87,24 @@ ran against that earlier build first. Those for the gaps failed there and pass n
 
 1,000 nested repositories started in 2.2 s and 1.9 s. The file names for Claude Code and Codex come from their public
 documents and source on 2026-12-31. The real agents were not run.
+
+A third review on the same day confirmed these fixes and found more shapes. The new tests ran against the earlier build first.
+
+| Gap | Before | After |
+|---|---|---|
+| 500 symbolic links in a skill, 1,500 in a worktree | "Sandbox startup failed" | Starts |
+| Hard links of git hooks, `.husky` hooks and `.claude/settings.json` | Git outside ran the marker in 3 of 3 hook tests, and the planted settings were readable | 0 of 3, and not readable |
+| Project in `repo/pkg`, symbolic links from `repo/other` | Marker ran for the nested repository, planted settings were readable | Closed |
+| Symbolic links from a synthetic `~/.claude`, `~/.codex` and `~/.agents` | 7 of 7 tests failed | 7 of 7 pass |
+| `mktemp` without a template | Failed | Uses the session folder |
+
+Two of the new tests, 500 separate targets and one crowded folder, did not run on the earlier build.
+A project with 20,000 folders and 160,000 files, with one hard link of `CLAUDE.md`, started in 4.5 s and 3.5 s with a load
+average of about 115. One `sandbox-exec` start with 1,500 separate path rules took 67 s. The same paths as patterns took 0.39 s.
+
+Still open: files that an instruction file imports with `@path`, scripts that a hook calls (a test script of the review
+ran one), programs that git settings name, symbolic links from other places in the account home, and a deleted database,
+which returns to the default policy.
 
 Two more facts came from this work:
 
