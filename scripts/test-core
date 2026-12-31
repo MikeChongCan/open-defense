@@ -8,4 +8,5 @@ tests/proof/run stream short
 tests/proof/run stream ws
 tests/proof/run login claude
 tests/proof/run login codex
+tests/proof/run login codex-openai
 tests/proof/run dns

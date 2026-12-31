@@ -93,16 +93,22 @@ export async function prepare(paths, args, ask, filter, maskedLogin) {
   process.chdir(paths.project)
   process.env.CLAUDE_CODE_TMPDIR = join(paths.home, 'tmp')
   const config = profile(paths, filter)
+  const env = agentEnv(paths.home)
   // An explicit, single TLS host is mandatory. The daemon does not yet
   // provision credentials. Only the synthetic proof supplies a login.
   if (maskedLogin) {
     const { name, host } = maskedLogin
-    if (!['CLAUDE_CODE_OAUTH_TOKEN', 'OPENAI_API_KEY'].includes(name) ||
+    if (!['CLAUDE_CODE_OAUTH_TOKEN', 'CODEX_API_KEY', 'OPENAI_API_KEY'].includes(name) ||
         host !== 'localhost' || !process.env[name]?.startsWith('OD-SYNTHETIC-'))
       throw new Error('No synthetic login available')
     config.credentials = {
       envVars: [{ name, mode: 'mask', injectHosts: [host] }],
       allowPlaintextInject: false,
+    }
+    if (maskedLogin.port !== undefined) {
+      const port = maskedLogin.port
+      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('No QA origin')
+      if (name === 'CLAUDE_CODE_OAUTH_TOKEN') env.ANTHROPIC_BASE_URL = 'https://localhost:' + port
     }
   }
   const verifyWrapper = wrapped => {
@@ -122,7 +128,8 @@ export async function prepare(paths, args, ask, filter, maskedLogin) {
     accessSync(marker, constants.R_OK)
     const gate = 'if ( : < ' + quote(marker) + ' ) 2>/dev/null; then exit 125; fi\n' +
       '[ -n "$HTTPS_PROXY" ] && [ -n "$NODE_EXTRA_CA_CERTS" ] || exit 125\n'
-    const command = gate + numericProxy + 'exec ' + [paths.executable, ...args].map(quote).join(' ')
+    const localProof = maskedLogin?.port ? 'unset NO_PROXY no_proxy\n' : ''
+    const command = gate + numericProxy + localProof + 'exec ' + [paths.executable, ...args].map(quote).join(' ')
     const wrapped = await srt.wrapWithSandbox(command, '/bin/sh', undefined, undefined,
       { commandId: 'agent', commandText: 'agent' })
     verifyWrapper(wrapped)
@@ -139,7 +146,7 @@ export async function prepare(paths, args, ask, filter, maskedLogin) {
         if (status !== 0) throw new Error('Sandbox startup failed')
       },
       start: (stdio = 'pipe') => spawn('/bin/sh', ['-c', 'exec ' + wrapped], {
-        cwd: paths.project, env: agentEnv(paths.home), stdio,
+        cwd: paths.project, env, stdio, detached: Boolean(maskedLogin?.port),
       }),
       close: () => srt.reset(),
     }

@@ -13,8 +13,8 @@ Mark a part as done only when each check in "Done when" passes on a real Mac.
 | # | Part | Needs | Status |
 |---|---|---|---|
 | 0 | Workspace, CLI, desktop hello world and CI | - | Both clients build locally. Public CI is enabled. Window needs QA Mac. |
-| 1 | Proof that the design works | 0 | [In progress](tests/proof/RESULTS.md). HTTPS 1,800/1,800 in order, max 49.31 ms. Both fake login variables passed the loopback test. Blood load running. WebSocket refused. DNS coverage unknown. Sign-in needs owner. VoiceOver needs QA Mac. |
-| 2 | Sandbox helper (`srt-host`) | 1 | Bundled runtime, in-memory CA, /dev/fd, timeout and process-group cleanup tested. Detached descendants unverified. |
+| 1 | Proof that the design works | 0 | [In progress](tests/proof/RESULTS.md). HTTPS 1,800/1,800 in order, max 49.31 ms. Three fake login variables passed the loopback test. Blood load running. WebSocket refused. DNS coverage unknown. Sign-in needs owner. VoiceOver needs QA Mac. |
+| 2 | Sandbox helper (`srt-host`) | 1 | Bundled runtime, in-memory CA, /dev/fd, timeouts and process-group cleanup on normal exit and abrupt loss tested. Detached descendants unverified. |
 | 3 | Daemon | 2 | Local socket, restart, fixed SQLite metadata and one-use approval tests passed. Login-job artifact only. Signed acceptance and Touch ID need QA Mac. |
 | 4 | Contain: run an agent in the sandbox | 2, 3 | Synthetic agents passed private PTY, file, connection and fail-closed tests. Real agents, data-protection Keychain and opening apps remain unverified. |
 | 5 | Observe: record and control requests | 3, 4 | not started |
@@ -46,7 +46,8 @@ Done when:
   placeholder.
 - For Claude Code, the owner creates a token with `claude setup-token`. Prove that
   the CLI accepts a masked environment token. For Codex, prove which login works
-  with a masked variable. If ChatGPT requires a file that refreshes, use a fresh
+  with a masked variable. Check `CODEX_API_KEY` and `OPENAI_API_KEY` separately.
+  If ChatGPT requires a file that refreshes, use a fresh
   login in the private Codex home. In both clients, label any private-home login
   **Weaker login** because the agent can read and send its own token.
 - Claude Code and Codex each sign in and complete a coding task inside srt, with a fresh private home. The

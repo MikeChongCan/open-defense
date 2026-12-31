@@ -12,6 +12,25 @@ from support import environment
 
 
 class OwnerHarness(unittest.TestCase):
+    def test_missing_transport_stays_unknown_without_sign_in(self):
+        check = Path(__file__).resolve().parent / "proof/owner"
+        with TemporaryDirectory(prefix="od-harness-", dir="/private/tmp") as tmp:
+            master, slave = pty.openpty()
+            try:
+                result = subprocess.run([check, "--transport-only"],
+                                        env=environment(Path(tmp), Path("/usr/bin/true")),
+                                        stdin=slave, stdout=slave, stderr=subprocess.PIPE, timeout=20)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                os.set_blocking(master, False)
+                output = os.read(master, 8192)
+                self.assertEqual(output.count(b"transport unknown"), 3)
+                self.assertNotIn(b"Sign in", output)
+                self.assertNotIn(b"Daemon online", output)
+                self.assertNotIn(b"OD-SYNTHETIC-", output + result.stderr)
+            finally:
+                os.close(slave)
+                os.close(master)
+
     def test_both_projects_and_tty_restoration(self):
         tests = Path(__file__).resolve().parent
         with TemporaryDirectory(prefix="od-harness-", dir="/private/tmp") as tmp:
@@ -30,7 +49,10 @@ class OwnerHarness(unittest.TestCase):
                 self.assertEqual(termios.tcgetattr(slave), before)
                 os.set_blocking(master, False)
                 output = os.read(master, 8192)
+                for name in (b"CLAUDE_CODE_OAUTH_TOKEN", b"CODEX_API_KEY", b"OPENAI_API_KEY"):
+                    self.assertIn(name + b" sent the masked test value", output)
                 self.assertIn(b"Weaker login", output)
+                self.assertNotIn(b"OD-SYNTHETIC-", output + result.stderr)
                 for agent in (b"claude", b"codex"):
                     self.assertIn(b"Task output matched for " + agent, output)
                 self.assertEqual(result.stderr.count(b"Contained."), 2)

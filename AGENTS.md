@@ -196,8 +196,8 @@ Never inject over plaintext. Never put a credential in argv, a log or SQLite.
 
 - For Claude Code, the owner creates a token with `claude setup-token`.
   Prove the CLI accepts a masked `CLAUDE_CODE_OAUTH_TOKEN`.
-- For Codex, test which login accepts a masked environment value. The API-key
-  candidate is `OPENAI_API_KEY`. If ChatGPT needs a refreshable file, use the
+- For Codex, check `CODEX_API_KEY` and `OPENAI_API_KEY` separately with `codex exec`.
+  Confirm interactive support independently. If ChatGPT needs a refreshable file, use the
   weaker login in the Codex private home.
 - The fallback is a fresh, separate login in the agent's own private home.
   Label it **Weaker login** in the UI. The agent can read and send its own token.
@@ -248,6 +248,19 @@ srt or macOS update.
   a settings directory chosen as the project itself. Reject protected path components.
   Verify that a public helper file is readable outside and cannot be opened under srt.
   Check this in the preflight and again immediately before executing the agent.
+
+## Session cleanup
+
+Stop the helper's entire process group before reaping its leader. A clean agent
+exit does not imply that its children have stopped. Check group disappearance
+and each recorded process in synthetic tests. On control loss, the helper must
+stop its own group. On helper loss, the daemon must stop that group. A pending
+session at startup is interrupted. Keep its exit code unknown.
+
+A group signal cannot prove cleanup of descendants that have left the group.
+Darwin marks `NOTE_TRACK` unsupported. Do not use a scan of unrelated process
+names or a stored PID after restart to claim that coverage. This check stays
+open for release.
 
 ## Where agents keep their files
 

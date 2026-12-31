@@ -10,13 +10,14 @@ import { setDefaultCACertificates } from 'node:tls'
 import { generateCa } from '../../.build/srt-host/node_modules/@anthropic-ai/sandbox-runtime/dist/index.js'
 import { mintLeafCert } from '../../.build/srt-host/node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/mitm-leaf.js'
 import { prepare } from '../../.build/srt-host/sandbox.mjs'
+import { candidates } from './login-cases.mjs'
 
 const root = process.env.HOME
 assert.match(root, /^\/private\/tmp\/od-proof\.[A-Za-z0-9]+$/)
 const project = join(root, 'project')
 const agent = process.argv[2]
-assert.ok(['claude', 'codex'].includes(agent))
-const name = agent === 'claude' ? 'CLAUDE_CODE_OAUTH_TOKEN' : 'OPENAI_API_KEY'
+const name = candidates.get(agent)
+assert.ok(name)
 const marker = 'OD-SYNTHETIC-' + randomBytes(24).toString('hex')
 const paths = { project, home: join(root, 'home'), guard: realpathSync('.build'),
   executable: realpathSync(process.execPath) }
@@ -86,7 +87,7 @@ try {
     { host: 'localhost', restored: true, placeholder: false, containsMarker: true },
     { host: '127.0.0.1', restored: false, placeholder: true, containsMarker: false },
   ])
-  console.log(JSON.stringify({ agent, filters, files: files.length, received, markerLeaks: 0 }))
+  console.log(JSON.stringify({ agent, name, filters, files: files.length, received, markerLeaks: 0 }))
 } finally {
   delete process.env[name]
   clearTimeout(timer)

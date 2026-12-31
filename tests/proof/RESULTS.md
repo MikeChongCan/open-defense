@@ -25,6 +25,8 @@ No system proxy or trust store changes. No active user profile or sign-in.
   and an oversized line. The 24-hour run started at 13:18 UTC. Read
   `.scratch/soak-proof/real/rss.csv` for progress and
   `.scratch/soak-proof/real/result.json` after exit. Only `status: pass` counts.
+  The first measured hour had 60 samples with a mean RSS of 1,833.6 KiB.
+  The last-hour mean must be at most 2,200.32 KiB. The final result is pending.
   This measures a bounded in-memory event receiver. SQLite is outside this test.
 - The [VoiceOver proof](voiceover.md) built. Window and VoiceOver need a QA Mac.
 - Claude Code and Codex sign-in, coding and real HTTPS and WebSocket coverage need
@@ -101,8 +103,8 @@ Do not infer data-protection Keychain isolation from a failed setup.
 
 ## Masked login proof
 
-Run `tests/proof/run login claude` and `tests/proof/run login codex` after
-building. Each uses a stand-in and a new fake value. It checks the wrapper
+After building, run `tests/proof/run login claude`, `tests/proof/run login codex`
+and `tests/proof/run login codex-openai`. Each uses a stand-in and a new fake value. It checks the wrapper
 and the waiting child's command line, the child's environment and arguments,
 project and temporary files, a simulated client cache, stdout and stderr.
 No other process is inspected.
@@ -110,16 +112,46 @@ No other process is inspected.
 | Candidate variable | HTTPS localhost | HTTPS 127.0.0.1 on the same port | Marker in the sandbox checks |
 |---|---|---|---|
 | `CLAUDE_CODE_OAUTH_TOKEN` | Test value | Same placeholder as the client | 0 |
+| `CODEX_API_KEY` | Test value | Same placeholder as the client | 0 |
 | `OPENAI_API_KEY` | Test value | Same placeholder as the client | 0 |
 
-Both runs saw two HTTPS filter calls and checked three files each. This tests
+All three runs saw two HTTPS filter calls and checked three files each. This tests
 the srt substitution mechanism. The signed daemon's Keychain items and actual
 CLI acceptance remain unverified. **Needs owner** for Claude Code's
 `claude setup-token` flow and for determining which Codex login works. Do not
 put real credentials in these proofs. If the ChatGPT flow needs a file that
 refreshes, use a separate login in the Codex private home.
 
-`tests/proof/owner` exercises only the weaker, fresh private-home fallback.
-Each agent can read and send its own token. The CLI and the desktop approval
-dialog display that warning. Native stand-ins completed both fixed tasks and
-the terminal settings were restored. The dialog still needs a QA Mac.
+## Owner check
+
+Use an unlocked disposable QA account with no personal credentials. Build with
+`scripts/build`. Select native executables with `OD_CLAUDE` and `OD_CODEX` if
+the default installations differ. The owner can run **`tests/proof/owner`**
+from the repository root. Do not paste a token into a command, prompt, log or
+report.
+
+1. The first check uses three generated fake logins with a fresh project and
+   home per attempt. It calls `claude -p` or `codex exec` against a loopback
+   HTTPS service. Only the local endpoint can receive the request. It checks
+   for the expected synthetic value and always returns HTTP 401. Client output
+   is discarded. Run `tests/proof/owner --transport-only` to stop here.
+2. A match means the CLI sent a masked value on this local request. Leave
+   missing matches unknown. Record each candidate separately. A match cannot
+   establish acceptance by the provider, interactive login, or refresh support.
+   The signed daemon does not yet supply real credentials.
+3. The full command then asks the owner to sign in manually for the weaker
+   private-home fallback and checks `result.txt` in each fresh project. Each
+   agent can read and send its own token. The CLI and approval dialog display
+   the warning. The script removes its temporary files. Exit 2 includes
+   incomplete transport evidence even when both coding tasks pass.
+
+The automated rehearsal used native stand-ins only. All three fake transport
+requests matched. Silent stand-ins returned unknown for all three and the
+transport-only command exited 2 without sign-in. Both fixed coding tasks passed
+with the working stand-ins and the terminal settings were restored. Actual
+agent use **needs owner**. The approval dialog **needs QA Mac**.
+
+References for the candidates are [Claude Code authentication](https://code.claude.com/docs/en/authentication),
+[Codex authentication](https://github.com/openai/codex/blob/main/codex-rs/login/src/auth/manager.rs)
+and the [Codex local test endpoint](https://github.com/openai/codex/blob/main/codex-rs/core/tests/common/test_codex_exec.rs).
+Verify the installed versions on the QA Mac.
