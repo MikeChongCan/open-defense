@@ -12,10 +12,10 @@ Mark a part as done only when each check in "Done when" passes on a real Mac.
 
 | # | Part | Needs | Status |
 |---|---|---|---|
-| 0 | Workspace, CLI, desktop hello world and CI | - | Clean local build and hosted macos-15 checks passed on core. Window needs QA Mac. |
-| 1 | Proof that the design works | 0 | [In progress](tests/proof/RESULTS.md). HTTPS 1,800/1,800 in order, max 49.31 ms. Three fake login variables passed the loopback test. Blood load running. WebSocket refused. DNS coverage unknown. Sign-in needs owner. VoiceOver needs QA Mac. |
+| 0 | Workspace, CLI, desktop hello world and CI | - | Clean local builds and hosted macos-15 checks passed on both branches. Window needs QA Mac. |
+| 1 | Proof that the design works | 0 | [In progress](tests/proof/RESULTS.md). Final HTTPS run passed with 1,800/1,800 in order and a 32.90 ms maximum delay. Three fake login variables passed the loopback test. Blood load running. WebSocket refused. DNS coverage unknown. Sign-in needs owner. VoiceOver needs QA Mac. |
 | 2 | Sandbox helper (`srt-host`) | 1 | Bundled runtime, in-memory CA, /dev/fd, timeouts and process-group cleanup on normal exit and abrupt loss tested. Detached descendants unverified. |
-| 3 | Daemon | 2 | Local socket, restart, fixed SQLite metadata and one-use approval tests passed. Login-job artifact only. Signed acceptance and Touch ID need QA Mac. |
+| 3 | Daemon | 2 | Local socket, concurrent sessions, restart, SQLite metadata and single-use approval tests passed. Login-job artifact only. Signed acceptance and Touch ID need QA Mac. |
 | 4 | Contain: run an agent in the sandbox | 2, 3 | [Synthetic checks](tests/escape/README.md) passed for the private PTY, file and connection rules, and failure handling. Real agents, data-protection Keychain and opening apps remain unverified. |
 | 5 | Observe: record and control requests | 3, 4 | not started |
 | 6 | Scan: MCP, skills, plugins, hooks, transcripts | 3 | not started |

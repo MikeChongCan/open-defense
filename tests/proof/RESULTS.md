@@ -1,105 +1,101 @@
 # Design proofs
 
+Open Defense is experimental. See [the owner check](#owner-check) for live
+agent sign-in and [the QA checklist](../escape/README.md) for checks that
+require a disposable Mac login.
+
 ## Setup and limits
 
-Measurements on 2026-12-31 use a Mac17,6, Apple M5 Max, 128 GiB, macOS 27.3 (26C62),
-arm64, Blood 0.0.28. The proxy tests use Node 24.24.0 and srt 0.0.84.
-Each test uses a new directory, a clean environment and synthetic data only.
-No system proxy or trust store changes. No active user profile or sign-in.
+On 2026-12-31 the local runs used a Mac17,6 with Apple M5 Max, 128 GiB,
+macOS 27.3 (26C62), arm64, Blood 0.0.28, Node 24.24.0 and srt 0.0.84.
+The automated tests used synthetic data, clean environments and new
+directories. No active agent profile, real credential, system proxy change
+or trust store change was used.
 
-- Stream a numbered record each second for 1,800 seconds over a loopback HTTPS origin
-  through srt. Check the exact order, total count and end-to-end latency of each record.
-  The maximum permitted delay is 2,000 ms. A short run is a smoke test only.
-- Compare one harmless resolver operation inside the sandbox with the proxy callbacks.
-  Count lookups requested by the fixture and events seen by the proxy. No claim about
-  packets on the wire or unrelated processes.
-- Use a new test marker in each Keychain with a positive control on either side of the
-  sandbox attempt. Missing entitlements or a failed control leave the outcome unknown.
-- Run the [Blood receiver](soak/README.md) at 10 events/s for five warm-up minutes
-  and 24 measured hours. Require all 864,000 measured acknowledgments, exit 0 and
-  last-hour mean RSS at most 120% of the first hour after warm-up.
+| Check | Limit | Result |
+|---|---|---|
+| Loopback HTTPS | 1 record/s for 30 minutes, all 1,800 in order, no delay over 2,000 ms | Passed. Final maximum delay 32.90 ms |
+| Fake logins | Only the allowed TLS host receives the value. No marker in sandbox checks. | Passed for three variables using stand-ins |
+| Agent sign-in and coding | Both real CLIs complete the task under the sign-in policy | **Needs owner** |
+| Login Keychain | Outside reads succeed on both sides of an unsuccessful sandbox read | Planted marker hidden and removed |
+| Data-protection Keychain | Same controls as the login Keychain | **Unknown.** Setup requires an entitlement |
+| DNS | Compare the same five lookups inside and outside with the callbacks | 5/5 resolved outside, 0/5 inside, 0 callbacks. **Unknown** coverage |
+| WebSocket | Observe a known payload and account or demonstrate real fallback | Upgrade refused before filtering. Real fallback **needs owner** |
+| Blood receiver | 10 events/s for 24 measured hours after warm-up, zero losses, at most 20% RSS growth | **Running** |
+| Window, VoiceOver and authentication | Select and read an off-screen item, edit a field, confirm an exact change with Touch ID or password | Desktop built. **Needs QA Mac** |
 
-## Results
+## Stream and proxy
 
-- The short receiver run acknowledged 500 of 500 records. It rejected a sequence gap
-  and an oversized line. The 24-hour run started at 13:18 UTC. Read
-  `.scratch/soak-proof/real/rss.csv` for progress and
-  `.scratch/soak-proof/real/result.json` after exit. Only `status: pass` counts.
-  The first measured hour had 60 samples with a mean RSS of 1,833.6 KiB.
-  The last-hour mean must be at most 2,200.32 KiB. The final result is pending.
-  This measures a bounded in-memory event receiver. SQLite is outside this test.
-- The [VoiceOver proof](voiceover.md) built. Window and VoiceOver need a QA Mac.
-- Claude Code and Codex sign-in, coding and real HTTPS and WebSocket coverage need
-  the owner. No existing login was imported.
-- The initial short stream got ENOTFOUND resolving the proxy's localhost address.
-  With the proxy address set to 127.0.0.1, the short run received 5/5 ordered
-  records. The HTTPS filter matched the synthetic payload and fake account.
-- A synthetic TLS WebSocket upgrade got ECONNRESET after one connection callback.
-  Zero request callbacks and zero origin upgrades were seen. srt 0.0.84 refuses
-  upgrades. Its WebSocket coverage is unknown. Real client fallback needs the owner.
-- The pinned srt source writes a temporary private key in its default CA path.
-  The proof passes an in-memory pair and checks for an empty key path, a public
-  trust bundle and no private key material in the proxy temporary directory.
-- `tests/proof/run dns` attempted one fixed example.com lookup. It did not resolve.
-  The proxy saw 0 of 1 attempts. This does not prove that DNS is closed.
-- The [Keychain fixture](keychain/README.md) read its own login marker before and
-  after the sandbox check. Inside, the same read returned -25300. Cleanup succeeded.
-  The data-protection add returned -34018 (missing entitlement). No second marker
-  was created. The combined check exited 2 and needs an entitled QA build.
-- After building, the owner can run `tests/proof/owner` on a disposable QA Mac.
-  The script uses fresh projects and profiles and checks a fixed coding task.
-  It removes the temporary profiles on exit. No login or transcript is copied.
-  Agent-specific sign-in, HTTPS payload and account visibility, WebSocket fallback
-  and coding remain unverified for both agents. The synthetic stream cannot prove them.
+After `scripts/build`, run `tests/proof/run stream short`, `tests/proof/run stream ws`
+and `tests/proof/run stream full`. The last command takes 30 minutes. Each long
+run measures delay against the fixed send schedule, checks the count and order,
+and requires a clean exit. The filter matched the synthetic body and account
+header and the HTTPS origin received the body. Each complete stream had one
+connection callback and one request callback.
 
-Reproduce the proxy checks after `source/srt-host/build.sh` with
-`tests/proof/run stream short`, `tests/proof/run stream ws` and
-`tests/proof/run stream full`. The last command takes 30 minutes.
+| UTC | Profile | Records | Largest delay | Status |
+|---|---|---|---|---|
+| 13:21:45–13:51:46 | Numeric proxy address | 1,800 | 49.31 ms | Passed |
+| 14:02:32–14:32:33 | Startup read check | 1,800 | 4.38 ms | Passed |
+| 14:13:57–14:43:57 | Explicit Keychain denies | 1,800 | 3.17 ms | Excluded due to shell error |
+| 14:44:39–15:14:40 | Explicit Keychain denies and fresh configuration directories | 1,800 | 32.90 ms | Passed |
 
-The 30-minute loopback HTTPS run started at 13:21:45 UTC and ended at
-13:51:46 UTC. All 1,800 numbered records arrived in order. The largest delay
-from the fixed schedule was 49.31 ms, below the 2,000 ms limit. The filter
-matched the synthetic payload and fake account and the origin received the
-payload. There was one connection callback and one request callback.
+The launcher changed during the third run. Bash reported a parse error after
+the stream ended. The temporary directory was removed. The repeat used a
+fixed copy of the launcher from `f5fdeee` with the same workload and bounds.
 
-For the follow-up DNS control on the same Mac, run the same fixed
-`example.com` lookup five times outside srt and five times inside. Compare successes
-and callback counts. A missing proxy event is a coverage gap even if the resolver fails.
+- The first short test failed with `ENOTFOUND` resolving the proxy address.
+  Changing the proxy address to `127.0.0.1` yielded 5/5 ordered records.
+- The default srt CA option writes a private key. The helper passes an
+  in-memory pair and the tests verify an empty key path, a public trust
+  bundle and no private key material in the proxy temporary directory.
+- The synthetic TLS WebSocket upgrade ended with `ECONNRESET` after one
+  connection callback, zero requests at the filter and zero origin upgrades.
+  Keep upgrades denied. Real account and WebSocket coverage are unknown.
+- The first `example.com` lookup failed inside srt without a callback.
+  `tests/proof/run dns` repeated the same fixed name five times on each side.
+  The proxy saw none of the five sandbox attempts. No packet capture was
+  used. Failure to resolve does not prove that the OS blocked DNS.
 
-All five outside lookups resolved. None of the five inside lookups resolved.
-The proxy observed 0 of 5 attempts. No packet capture was used. This result covers
-the test resolver on this Mac only. Keep DNS coverage unknown.
+## Keychain and file checks
 
-The protected-directory regression initially started the stand-in when the
-synthetic project itself was named `.codex`. The revised policy refused all five
-settings, Git hook and key folder cases. The normal project still passed.
+Run the [Keychain fixture](keychain/README.md) with only its own disposable
+markers. For each store require a successful read before and after the sandbox
+probe. Missing setup or cleanup leaves the proof incomplete.
 
-## Final profile check
+The login reads succeeded outside before and after, and the inside read
+returned -25300. Cleanup succeeded. The data-protection add returned
+[-34018, missing entitlement](https://developer.apple.com/documentation/security/errsecmissingentitlement).
+No second item was created. The combined check exited 2. Repeating with the
+startup check and then both explicit Keychain denies gave the same results.
+An entitled QA build is required to check the data-protection Keychain.
 
-Repeat the same 1,800-record, 1 Hz, 2,000 ms maximum stream on the Mac above
-after adding the startup read check. Repeat the synthetic Keychain controls
-with this profile. The data-protection check still requires the correct entitlement.
+The private-home fixture could read the planted file before the explicit
+deny. With the deny, reads and writes failed for both agents. Each agent
+could still write ordinary private files and could not read the other
+profile's marker. A project named `.codex` initially started. The revised
+policy refused all six protected roots and still admitted an ordinary project.
 
-Use the same limits for a further run after explicitly denying both Keychain
-directories. Use a fake file at the private-home Keychain path for each agent.
-Require both a denied read and a denied write, while ordinary private-home
-output still works. Check both planted Keychain controls again.
+## Blood receiver
 
-For each login candidate, send a generated test value through a masked
-environment variable to a loopback HTTPS service under two different host
-names. Both requests must arrive. Only the exact injection host may receive the
-value. Check the synthetic process environment, arguments, process listing,
-files and output for the value. The limit is zero occurrences in these checks.
-No agent login, external API or real credential is part of this test.
+The [driver and reproduction commands](soak/README.md) cover a bounded
+256-event Blood receiver. This test does not measure the product daemon's
+SQLite writer. The quick run acknowledged 500/500 events. The receiver
+rejected a sequence gap and an oversized line.
 
-The private-home fixture could read the planted file before the explicit deny.
-With the new profile, reads and writes failed for both agents. Ordinary
-private files worked and each agent was denied the other agent's marker. All
-six protected project roots were rejected. The Keychain tests after the
-startup check and after the explicit deny both returned the same results as
-above. The login marker was removed in both runs. Apple documents
-[-34018 as a missing entitlement](https://developer.apple.com/documentation/security/errsecmissingentitlement).
-Do not infer data-protection Keychain isolation from a failed setup.
+The real run started at 13:18:04 UTC. Five warm-up minutes precede 864,000
+measured acknowledgments. The first measured hour had 60 RSS samples with
+a mean of 1,833.6 KiB. The last-hour mean must be at most 2,200.32 KiB.
+Check the count, timing, exit code and both RSS windows. Only a real
+`status: pass` in the final file counts.
+
+```sh
+tail -2 .scratch/soak-proof/real/rss.csv
+# The result file appears after the driver stops.
+cat .scratch/soak-proof/real/result.json
+```
+
+See the [VoiceOver procedure](voiceover.md) for the unrun window check.
 
 ## Masked login proof
 
@@ -164,18 +160,3 @@ a symlink there did not stop a stand-in. Both tests failed. The daemon now
 checks a private 0700 directory for the selected CLI before launch. Both
 stand-ins wrote a synthetic state file there and the symlink test stopped
 before the program ran. The owner transport fixture uses fresh directories too.
-
-## Repeated stream checks
-
-Use the same Mac, 1 Hz workload and 2,000 ms delay limit for each run.
-
-- After the startup read check, the 14:02:32 to 14:32:33 UTC run delivered
-  all 1,800 records in order. The largest delay was 4.38 ms.
-- With both Keychain directories denied, the 14:13:57 to 14:43:57 UTC stream
-  delivered all 1,800 records in order, with a maximum delay of 3.17 ms.
-  The launcher changed while it was running and reported a shell parse error
-  after the stream. The temporary directory was cleaned. Exclude this run
-  from the acceptance result.
-- Repeat with the unchanged launcher and helper from the build with fresh
-  configuration directories. Require a clean exit in addition to the stream
-  assertions.
