@@ -1,7 +1,7 @@
 namespace od_daemon
 
 @derive(Copy, Eq)
-priv enum Phase { Client, Review, Starting, Ready, Live }
+priv enum Phase { Client, Review, Uncontained, Starting, Ready, Live }
 
 /// The even poll token watches the client. The odd token watches the helper.
 priv struct Connection {
@@ -55,7 +55,8 @@ priv fn finish(c: Connection, mut pending: Pending, mut poll: std.sys.Poller)
     stop_watch(mut poll, c.channel)
     od_ipc.close(c.terminal)
     if c.session > 0 {
-        let saved = od_store.Store.end_session(c.session, c.code)
+        let unknown = c.phase == .Uncontained && !c.ended
+        let saved = od_store.Store.end_session(c.session, if unknown { -1 } else { c.code })
         let code: u64 = if saved { c.code.to_u64() } else { 125 }
         // Only an exit that the helper reported is the agent's own result.
         let status = if c.ended && saved { "exited" } else if c.phase == .Live { "stopped" } else { c.problem.clone() }
@@ -76,8 +77,15 @@ priv fn start(mut c: Connection, cmd: od_protocol.Command, mut poll: std.sys.Pol
         return false
     }
     c.agent = agent
-    c.session = od_store.Store.begin(agent)
+    let project = od_protocol.visible(std.path.file_name(cmd.project) ?? "", 120)
+    let plain = cmd.op == "observe"
+    c.session = od_store.Store.begin(agent, project, plain)
     if c.session <= 0 { return deny(c.client) }
+    if plain {
+        c.phase = .Uncontained
+        c.deadline = std.u64.MAX
+        return reply(c.client, "observing")
+    }
     let channel: i32 = -1
     let terminal: i32 = -1
     c.pid = Darwin.spawn(od_ipc.directory(), cmd.project, executable, agent, mut channel, mut terminal)
@@ -100,6 +108,17 @@ priv fn start(mut c: Connection, cmd: od_protocol.Command, mut poll: std.sys.Pol
 
 priv fn command(mut c: Connection, line: str, mut pending: Pending, mut poll: std.sys.Poller, now: u64) -> bool
     needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Random, Darwin, od_store.Store } {
+    if c.phase == .Uncontained {
+        let exit = std.json.decode<od_protocol.Exit>(line) ?? od_protocol.Exit { v: 0 }
+        if exit.v == 1 && exit.code <= 255 && std.json.encode(exit) == line {
+            c.code = exit.code.to_i32()
+            c.ended = true
+        }
+        return false
+    }
+    if c.phase == .Client && line.starts_with("{\"v\":1,\"section\":") {
+        return query(c.client, line, pending, now)
+    }
     let cmd = std.json.decode<od_protocol.Command>(line) ?? od_protocol.Command {}
     if cmd.v != 1 || std.json.encode(cmd) != line { return deny(c.client) }
     if c.phase == .Review {
@@ -111,7 +130,13 @@ priv fn command(mut c: Connection, line: str, mut pending: Pending, mut poll: st
         }
         return deny(c.client)
     }
-    if cmd.op == "run" { return start(mut c, cmd, mut poll, now) }
+    if cmd.op == "run" || cmd.op == "observe" {
+        if Darwin.draining() {
+            let _ = reply(c.client, "draining")
+            return false
+        }
+        return start(mut c, cmd, mut poll, now)
+    }
     if cmd == (od_protocol.Command { op: "status" }) {
         let _ = reply(c.client, "online")
         return false
@@ -160,13 +185,14 @@ priv fn decide(mut c: Connection, line: str, now: u64) -> bool needs { std.sys.N
             q.port == 0 || q.port > 65535 || q.code != 0 { return false }
         let mode = od_store.Store.policy(c.agent)
         allowed = permitted(c.agent, mode, q)
-        if mode < 0 || !od_store.Store.fact(c.session, kind, allowed) { return false }
+        if mode < 0 || !od_store.Store.fact(c.session, kind, allowed, destination(q.host), verb(q)) { return false }
     } else {
-        if q.port != 0 || !q.host.is_empty() || (q.kind != "exit" && q.code != 0) { return false }
+        if q.port != 0 || !q.host.is_empty() || !q.method.is_empty() || (q.kind != "exit" && q.code != 0) { return false }
         match q.kind {
             "ping" => {},
             "ready" if c.phase == .Starting => { c.phase = .Ready },
             "started" if c.phase == .Ready => {
+                if !od_store.Store.started(c.session) { return false }
                 if !reply(c.client, "running") || !Darwin.send_terminal(c.client, c.terminal) { return false }
                 od_ipc.close(c.terminal)
                 c.terminal = -1

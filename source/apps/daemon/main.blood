@@ -55,25 +55,33 @@ priv fn serve(listener: i32, mut poll: std.sys.Poller) -> bool
         Darwin.reap()
         let now = std.sys.Clock.now()
         let expired: Vec<u64> = []
+        let active = false
         for id in clients.keys_view() {
             if clients.get_view(id) is .Some(c) {
+                if c.session > 0 { active = true }
                 if now >= c.deadline { expired.push(id) }
             }
         }
         for id in expired {
             if clients.remove(id) is .Some(c) { finish(c, mut pending, mut poll) }
         }
+        if Darwin.draining() && !active && Darwin.quiet() { break }
         if now >= pending.until { pending = Pending {} }
     }
     for id in clients.keys_view() {
         if clients.get_view(id) is .Some(c) { finish(c, mut pending, mut poll) }
     }
     Darwin.reap_all()
-    Darwin.stopping()
+    Darwin.stopping() || Darwin.draining()
 }
 
 priv fn run(dir: str) -> bool needs { std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Poll,
-        std.sys.Clock, std.sys.Random, std.sys.Stdio, Darwin, od_store.Store } fails { std.sys.IoError } {
+        std.sys.Clock, std.sys.Random, std.sys.Stdio, Darwin, od_store.Store, od_updates.Lease } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if !args.is_empty() && (args.len() != 1 || args[0] != "--managed" || !Darwin.manage()) { return false }
+    let lease = od_updates.Lease.enter(dir)
+    if lease < 0 { return false }
+    defer od_updates.Lease.leave(lease)
     if !Darwin.setup(dir) { return false }
     defer Darwin.cleanup()
     if !od_store.Store.open(std.path.join(dir, "state.sqlite3")) {
@@ -94,7 +102,7 @@ priv fn run(dir: str) -> bool needs { std.sys.Env, std.sys.Net, std.sys.Unix, st
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Poll,
         std.sys.Clock, std.sys.Random, std.sys.Stdio } {
-    provide { Darwin, od_store.Store } {
+    provide { Darwin, od_store.Store, od_updates.Lease } {
         if (run(od_ipc.directory()) ?? false) { return 0 }
         std.sys.Stdio.eprintln("Open Defense daemon stopped. Check the private state directory, database and socket.")
         1

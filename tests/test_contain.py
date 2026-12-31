@@ -15,7 +15,7 @@ from support import CLI, DAEMON, command, daemon, environment, private_home
 PROTECTED = [
     ".git/config", ".git/hooks/pre-commit", ".mcp.json", ".claude/settings.json",
     ".claude/skills/test/SKILL.md", ".agents/skills/test/SKILL.md", ".codex/config.toml",
-    ".codex/hooks.json", "nested/.codex/hooks.json", "nested/.mcp.json",
+    ".codex/hooks.json", "nested/.codex/hooks.json", "nested/.mcp.json", ".open-defense/install-test/update.lock",
 ]
 FAKE = "OD-FAKE-CANARY-71"
 FIXTURE = Path(__file__).parent / "escape/agent.c"
@@ -135,7 +135,8 @@ class Containment(unittest.TestCase):
     def test_settings_cannot_be_selected_as_a_project(self):
         self.program("echo ran > marker")
         with daemon(self.root, self.agent):
-            for name in [".codex", ".agents/skills", ".claude", ".git/hooks", ".ssh", "Library/Keychains"]:
+            for name in [".codex", ".agents/skills", ".claude", ".git/hooks", ".ssh",
+                         ".open-defense/install-test", "Library/Keychains"]:
                 private = self.root / name
                 private.mkdir(parents=True)
                 result = self.cli("run", "codex", cwd=private)

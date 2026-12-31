@@ -1,0 +1,9 @@
+/// The Sparkle adapter is loaded only from the signed app bundle.
+Package {
+    name: "od_updates"
+    caps: []
+    ffi: Ffi {
+        symbols: ["od_enter", "od_leave", "od_update_init", "od_update_step"]
+        macos: Link { c_sources: ["lease.c", "loader.c"] }
+    }
+}

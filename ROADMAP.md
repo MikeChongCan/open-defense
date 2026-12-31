@@ -17,12 +17,12 @@ Mark a part as done only when each check in "Done when" passes on a real Mac.
 | 2 | Sandbox helper (`srt-host`) | 1 | Bundled runtime, in-memory CA, /dev/fd, timeouts, 200 parallel requests, and process-group cleanup on normal exit and abrupt loss tested. Detached descendants unverified. |
 | 3 | Daemon | 2 | Local socket, concurrent sessions, restart, recovery from a crash during the first start, refusal of a truncated database, SQLite metadata and single-use approval tests passed. Login-job artifact only. Signed acceptance and Touch ID need QA Mac. |
 | 4 | Contain: run an agent in the sandbox | 2, 3 | [Synthetic checks](tests/escape/README.md) passed for terminal control, git, private home, file and connection rules, and failure handling. An earlier version of this table said that the private PTY passed. That test checked only `isatty`, and terminal control did not work. A contained agent cannot commit. Links from git and agent files into the project are covered. Real agents, data-protection Keychain and opening apps remain unverified. |
-| 5 | Observe: record and control requests | 3, 4 | not started |
+| 5 | Observe: record and control requests | 3, 4 | Partial. A synthetic denied CONNECT recorded the session, time, host, method, decision and source. Coverage of DNS, content and accounts remains unknown. |
 | 6 | Scan: MCP, skills, plugins, hooks, transcripts | 3 | not started |
 | 7 | Secret and private code detection | 5 | not started |
 | 8 | Peer review by a second agent | 4, 5, 6 | not started |
-| 9 | Desktop app | 3 to 8 | not started |
-| 10 | Release | all | not started |
+| 9 | Desktop app | 3 to 8 | [Daemon-backed window](DESKTOP.md). Read-only paging and filters tested on 100,000 fixture events. No scanner. Window, latency, keyboard, VoiceOver and Touch ID checks need QA Mac. |
+| 10 | Release | all | Ad-hoc ZIP passed signature, entitlement, adapter linkage and synthetic contained-session checks after extraction. Update locks tested across two state directories. Developer ID, notarization, installation and a real Sparkle update remain unverified. |
 
 ## 1. Proof that the design works
 
@@ -192,7 +192,6 @@ Not in the first release:
 - Desktop agent apps in a macOS virtual machine with their own login and Keychain.
   The srt profile blocks WindowServer. Electron's own sandbox fails inside srt.
   Open Defense's desktop controller remains in the first release.
-- Automatic updates inside the app
 - Linux and Windows
 - Cursor CLI, Gemini CLI, Grok CLI and other agents
 - Network monitoring of agents outside the sandbox. It needs an Apple system extension

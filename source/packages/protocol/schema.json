@@ -1,6 +1,11 @@
 {
   "Command": [["v", "u64"], ["op", "str"], ["agent", "str"], ["mode", "str"], ["project", "str"], ["ticket", "str"]],
   "Reply": [["v", "u64"], ["status", "str"], ["agent", "str"], ["mode", "str"], ["ticket", "str"], ["code", "u64"]],
-  "Question": [["v", "u64"], ["seq", "u64"], ["kind", "str"], ["host", "str"], ["port", "u64"], ["code", "u64"]],
-  "Answer": [["v", "u64"], ["seq", "u64"], ["decision", "str"]]
+  "Question": [["v", "u64"], ["seq", "u64"], ["kind", "str"], ["host", "str"], ["port", "u64"], ["code", "u64"], ["method", "str"]],
+  "Answer": [["v", "u64"], ["seq", "u64"], ["decision", "str"]],
+  "Query": [["v", "u64"], ["section", "str"], ["session", "u64"], ["before", "u64"], ["filter", "str"], ["limit", "u64"]],
+  "Session": [["id", "u64"], ["agent", "str"], ["project", "str"], ["started", "u64"], ["state", "str"], ["containment", "str"]],
+  "Event": [["id", "u64"], ["time", "u64"], ["host", "str"], ["method", "str"], ["decision", "str"], ["source", "str"]],
+  "Page": [["v", "u64"], ["section", "str"], ["sessions", "Vec<Session>"], ["events", "Vec<Event>"], ["more", "bool"], ["claude", "str"], ["codex", "str"], ["pending_agent", "str"], ["pending_mode", "str"]],
+  "Exit": [["v", "u64"], ["code", "u64"]]
 }

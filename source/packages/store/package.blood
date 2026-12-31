@@ -6,8 +6,9 @@ Package {
     ffi: Ffi {
         symbols: [
             "od_store_open", "od_store_invalid", "od_store_close", "od_store_policy", "od_store_revision",
-            "od_store_confirm", "od_store_begin", "od_store_fact", "od_store_end_session"
+            "od_store_confirm", "od_store_begin", "od_store_fact", "od_store_end_session",
+            "od_store_started", "od_store_session", "od_store_event"
         ]
-        macos: Link { c_sources: ["store.c"], libs: ["sqlite3"] }
+        macos: Link { c_sources: ["store.c", "pages.c"], libs: ["sqlite3"] }
     }
 }

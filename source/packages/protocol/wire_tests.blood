@@ -31,6 +31,6 @@ test "wire frames have safe defaults" {
 test "question and answer encode in schema order" {
     let question = Question { v: 1, seq: 7, kind: "request", host: "example.test", port: 443, code: 0 }
     let answer = Answer { v: 1, seq: 7, decision: "deny" }
-    assert std.json.encode(question) == "{\"v\":1,\"seq\":7,\"kind\":\"request\",\"host\":\"example.test\",\"port\":443,\"code\":0}"
+    assert std.json.encode(question) == "{\"v\":1,\"seq\":7,\"kind\":\"request\",\"host\":\"example.test\",\"port\":443,\"code\":0,\"method\":\"\"}"
     assert std.json.encode(answer) == "{\"v\":1,\"seq\":7,\"decision\":\"deny\"}"
 }

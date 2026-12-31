@@ -1,0 +1,172 @@
+namespace od_desktop
+
+priv const SIDEBAR: f32 = 182.0
+priv const INSPECTOR: f32 = 254.0
+
+priv struct Colors {
+    paper: ui.Color
+    panel: ui.Color
+    ink: ui.Color
+    secondary: ui.Color
+    line: ui.Color
+    blue: ui.Color
+    emphasis: ui.Color
+    warning: ui.Color
+    light: bool
+}
+
+priv fn colors(light: bool) -> Colors {
+    if light {
+        return Colors {
+            paper: ui.Color.from_rgb(0xffffff, 1.0), panel: ui.Color.from_rgb(0xf3f5f7, 1.0),
+            ink: ui.Color.from_rgb(0x19212c, 1.0), secondary: ui.Color.from_rgb(0x536175, 1.0),
+            line: ui.Color.from_rgb(0xdce1e7, 1.0), blue: ui.Color.from_rgb(0x0063c7, 1.0),
+            emphasis: ui.Color.from_rgb(0xdcecfc, 1.0), warning: ui.Color.from_rgb(0x974702, 1.0), light,
+        }
+    }
+    Colors {
+        paper: ui.Color.from_rgb(0x1d1e21, 1.0), panel: ui.Color.from_rgb(0x25272c, 1.0),
+        ink: ui.Color.from_rgb(0xf6f7f9, 1.0), secondary: ui.Color.from_rgb(0xb2bdcc, 1.0),
+        line: ui.Color.from_rgb(0x3c414a, 1.0), blue: ui.Color.from_rgb(0x78bdff, 1.0),
+        emphasis: ui.Color.from_rgb(0x173f65, 1.0), warning: ui.Color.from_rgb(0xffba73, 1.0), light,
+    }
+}
+
+priv fn type_style(mut v: ui.View<Action>, ink: ui.Color, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(size, face) })
+}
+
+priv fn label(mut v: ui.View<Action>, key: str, text: str, ink: ui.Color, size: f32, face: u8) {
+    let style = type_style(mut v, ink, size, face)
+    v.text_box(key, text, .Fill, .Hug, style)
+}
+
+priv fn separator(mut v: ui.View<Action>, key: str, p: Colors, vertical: bool) {
+    let style = v.style(ui.Style { bg: .Some(p.line) })
+    v.rect(key, ui.Box {
+        w: if vertical { .Fixed(1.0) } else { .Fill }, h: if vertical { .Fill } else { .Fixed(1.0) }, style,
+    })
+    v.decorative()
+}
+
+priv fn button(mut v: ui.View<Action>, p: Colors, key: str, title: str, action: Action) {
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_MEDIUM), radius: 7.0, pad: ui.Insets.xy(11.0, 6.0),
+        border_w: 1.0, border: .Some(p.line), bg: .Some(p.paper), color: .Some(p.ink),
+        hover_bg: .Some(p.panel), pressed_border: .Some(p.blue), pressed_bg: .Some(p.emphasis),
+    })
+    v.button_styled(key, title, style, action)
+    v.describe_label(title)
+}
+
+priv fn selectable(mut v: ui.View<Action>, p: Colors, on: bool) -> ui.StyleId {
+    let normal = if on { p.emphasis } else { ui.Color.clear() }
+    v.style(ui.Style {
+        bg: .Some(normal), hover_bg: .Some(if on { p.emphasis } else { p.blue.with_alpha(0.08) }),
+        border_w: 1.0, border: .Some(ui.Color.clear()), radius: 7.0,
+        pressed_border: .Some(p.blue), pressed_bg: .Some(p.emphasis),
+    })
+}
+
+priv fn section_link(mut v: ui.View<Action>, p: Colors, selected: Section,
+                     section: Section, symbol: str) {
+    let title = section_name(section)
+    let on = selected == section
+    let style = selectable(mut v, p, on)
+    let ink = if on { p.blue } else { p.ink }
+    v.row(title, ui.Box { h: .Fixed(36.0), gap: 9.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
+        v.on_click(.Go(section))
+        v.describe_label(title)
+        v.describe_radio(on)
+        v.system_symbol("icon", symbol, 18.0, 14.0, 0, .Color { color: p.blue })
+        v.decorative()
+        label(mut v, "name", title, ink, 14.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+        if on {
+            v.system_symbol("current", "chevron.right", 12.0, 10.0, 0, .Color { color: p.blue })
+            v.decorative()
+        }
+    }
+}
+
+priv fn connection(b: Browser) -> str {
+    match b.link {
+        .Loading => "Loading…",
+        .Online => "Daemon online",
+        .Offline => "Daemon not running",
+        .Lost => "Connection lost",
+    }
+}
+
+priv fn sidebar(mut v: ui.View<Action>, p: Colors, s: State) {
+    let panel = v.style(ui.Style { bg: .Some(p.panel) })
+    // The macOS host draws the traffic lights over the top of the content.
+    let pad = ui.Insets { left: 12.0, right: 12.0, top: 58.0, bottom: 20.0 }
+    v.col("sidebar", ui.Box { w: .Fixed(SIDEBAR), h: .Fill, gap: 5.0, pad, style: panel }) { mut v =>
+        v.describe_pane_title("Sections")
+        v.row("brand", ui.Box { align: .Center, gap: 7.0, pad: ui.Insets.xy(9.0, 6.0) }) { mut v =>
+            v.system_symbol("mark", "shield.lefthalf.filled", 20.0, 17.0, 0, .Color { color: p.blue })
+            v.decorative()
+            label(mut v, "name", "Open Defense", p.ink, 15.0, ui.FACE_SEMIBOLD)
+        }
+        v.spacer("gap", .Fill, .Fixed(9.0))
+        let section = s.browser.section
+        section_link(mut v, p, section, .Sessions, "rectangle.stack")
+        section_link(mut v, p, section, .Activity, "waveform.path.ecg")
+        section_link(mut v, p, section, .Policy, "slider.horizontal.3")
+        section_link(mut v, p, section, .Findings, "flag")
+        v.spacer("flex", .Fill, .Fill)
+        v.col("daemon", ui.Box { pad: ui.Insets.all(7.0), gap: 9.0 }) { mut v =>
+            let info = if s.daemon == 2 { "Waiting for sessions" } else { connection(s.browser) }
+            label(mut v, "status", info, p.ink, 13.0, ui.FACE_MEDIUM)
+            v.describe_live_polite()
+            if s.bundled && s.update == 0 {
+                if s.daemon == 1 {
+                    button(mut v, p, "stop", "Stop Daemon", .Stop)
+                } else if s.daemon == 0 && s.browser.link == .Online {
+                    label(mut v, "external", "Started separately", p.secondary, 12.0, ui.FACE_REGULAR)
+                } else if s.daemon == 0 && s.browser.link != .Loading {
+                    button(mut v, p, "start", "Start Daemon", .Start)
+                }
+            }
+            if s.update_error {
+                label(mut v, "update-error", "Updates unavailable", p.warning, 12.0, ui.FACE_MEDIUM)
+            }
+            separator(mut v, "line", p, false)
+            label(mut v, "build", "Experimental · ${od_protocol.VERSION}", p.secondary, 12.0, ui.FACE_MEDIUM)
+        }
+    }
+}
+
+priv fn draw(_id: u8, s: State, mut v: ui.View<Action>) {
+    let p = colors(s.light)
+    let paper = v.style(ui.Style { bg: .Some(p.paper) })
+    v.row("window", ui.Box { h: .Fill, style: paper }) { mut v =>
+        sidebar(mut v, p, s)
+        separator(mut v, "seam", p, true)
+        v.col("main", ui.Box { h: .Fill }) { mut v =>
+            v.row("titlebar", ui.Box { h: .Fixed(62.0), align: .Center, pad: ui.Insets.xy(22.0, 0.0) }) { mut v =>
+                label(mut v, "title", section_name(s.browser.section), p.ink, 21.0, ui.FACE_SEMIBOLD)
+                v.describe_heading()
+                button(mut v, p, "refresh", "Refresh", .Refresh)
+            }
+            separator(mut v, "edge", p, false)
+            if s.update != 0 {
+                v.row("updates", ui.Box { gap: 10.0, pad: ui.Insets.xy(22.0, 9.0), align: .Center }) { mut v =>
+                    let note = if s.update == 1 {
+                        "Update waiting. Finish sessions and stop any separately started daemon."
+                    } else { "Installing update. Open Defense will restart." }
+                    label(mut v, "message", note, p.warning, 13.0, ui.FACE_MEDIUM)
+                    v.describe_live_polite()
+                    if s.update == 1 { button(mut v, p, "cancel", "Cancel Update", .CancelUpdate) }
+                }
+            }
+            content(mut v, p, s)
+        }
+    }
+    v.key(.Char { ch: '1' }, ui.Mods { cmd: true }, .Go(.Sessions))
+    v.key(.Char { ch: '2' }, ui.Mods { cmd: true }, .Go(.Activity))
+    v.key(.Char { ch: '3' }, ui.Mods { cmd: true }, .Go(.Policy))
+    v.key(.Char { ch: '4' }, ui.Mods { cmd: true }, .Go(.Findings))
+    v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Refresh)
+    table_keys(mut v, s.browser)
+}

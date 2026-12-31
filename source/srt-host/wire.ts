@@ -24,12 +24,57 @@ export type Question = {
   host: string;
   port: number;
   code: number;
+  method: string;
 };
 
 export type Answer = {
   v: number;
   seq: number;
   decision: string;
+};
+
+export type Query = {
+  v: number;
+  section: string;
+  session: number;
+  before: number;
+  filter: string;
+  limit: number;
+};
+
+export type Session = {
+  id: number;
+  agent: string;
+  project: string;
+  started: number;
+  state: string;
+  containment: string;
+};
+
+export type Event = {
+  id: number;
+  time: number;
+  host: string;
+  method: string;
+  decision: string;
+  source: string;
+};
+
+export type Page = {
+  v: number;
+  section: string;
+  sessions: Session[];
+  events: Event[];
+  more: boolean;
+  claude: string;
+  codex: string;
+  pending_agent: string;
+  pending_mode: string;
+};
+
+export type Exit = {
+  v: number;
+  code: number;
 };
 
 export function isAnswer(value: unknown): value is Answer {

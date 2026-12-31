@@ -85,6 +85,29 @@ static bool check_sidecars(int dir, const char *name, bool fresh)
     return true;
 }
 
+// The exclusive startup transaction either adds every field and index, or none.
+// Old records contain no proof of a successful sandbox start or of the target.
+static bool metadata(void)
+{
+    int64_t version = scalar("PRAGMA user_version", 0, 0);
+    if (version == 1 && !exec_sql(
+        "ALTER TABLE session ADD COLUMN project TEXT NOT NULL DEFAULT '';"
+        "ALTER TABLE session ADD COLUMN containment INTEGER NOT NULL DEFAULT -1 CHECK(containment BETWEEN -1 AND 1);"
+        "ALTER TABLE fact ADD COLUMN host TEXT NOT NULL DEFAULT '';"
+        "ALTER TABLE fact ADD COLUMN method TEXT NOT NULL DEFAULT '';"
+        "ALTER TABLE fact ADD COLUMN source INTEGER NOT NULL DEFAULT 0 CHECK(source BETWEEN 0 AND 2);"
+        "CREATE INDEX by_session ON fact(session_id,id);"
+        "CREATE INDEX denied ON fact(session_id,id) WHERE allowed=0;"
+        "CREATE INDEX gaps ON fact(session_id,id) WHERE source=0 OR host='' OR method='';"
+        "PRAGMA user_version=2;")) return false;
+    return (version == 1 || version == 2) &&
+           exec_sql("SELECT project,containment FROM session LIMIT 0;"
+                    "SELECT host,method,source FROM fact LIMIT 0;");
+}
+
+// The page reader uses the same single-writer connection.
+sqlite3 *od_store_database(void) { return db; }
+
 void od_store_close(void)
 {
     if (db != NULL) {
@@ -177,7 +200,7 @@ bool od_store_open(const uint8_t *path, size_t len)
     // Check the size first. SQLite would delete the journal of an empty file.
     invalid = st.st_size == 0;
     bool ok = !invalid && open_file(filename) &&
-              scalar("PRAGMA user_version", 0, 0) == 1 &&
+              metadata() &&
               scalar("SELECT value FROM revision WHERE id=1", 0, 0) >= 0 &&
               scalar("SELECT count(*) FROM policy WHERE agent IN (1,2) AND mode IN (0,1)", 0, 0) == 2 &&
               exec_sql("UPDATE session SET ended_at=unixepoch() WHERE ended_at IS NULL; COMMIT;");
@@ -219,26 +242,47 @@ bool od_store_confirm(int32_t agent, int32_t mode, int64_t expected)
     return false;
 }
 
-int64_t od_store_begin(int32_t agent)
+int64_t od_store_begin(int32_t agent, const uint8_t *project, size_t n, bool plain)
 {
-    if (db == NULL || (agent != 1 && agent != 2) ||
-        !write_row("INSERT INTO session(agent, started_at) VALUES(?1,unixepoch())", 1, (int64_t[]){agent})) {
-        return -1;
-    }
-    return sqlite3_last_insert_rowid(db);
+    if (!db || (agent != 1 && agent != 2) || n > 130) return -1;
+    sqlite3_stmt *stmt = NULL;
+    bool ok = sqlite3_prepare_v2(db, "INSERT INTO session(agent,started_at,project,containment)"
+                                " VALUES(?1,unixepoch(),?2,?3)", -1, &stmt, NULL) == SQLITE_OK &&
+              sqlite3_bind_int(stmt, 1, agent) == SQLITE_OK &&
+              sqlite3_bind_text(stmt, 2, n ? (const char *)project : "", (int)n, SQLITE_STATIC) == SQLITE_OK &&
+              sqlite3_bind_int(stmt, 3, plain ? 0 : -1) == SQLITE_OK &&
+              sqlite3_step(stmt) == SQLITE_DONE && sqlite3_changes(db) == 1;
+    return sqlite3_finalize(stmt) == SQLITE_OK && ok ? sqlite3_last_insert_rowid(db) : -1;
 }
 
-bool od_store_fact(int64_t session, int32_t kind, bool allowed)
+bool od_store_started(int64_t session)
 {
-    return db != NULL && session > 0 && kind >= 1 && kind <= 3 &&
-           write_row("INSERT INTO fact(session_id, kind, allowed, recorded_at)"
-                     " SELECT id,?2,?3,unixepoch() FROM session WHERE id=?1 AND ended_at IS NULL",
-                     3, (int64_t[]){session, kind, allowed});
+    return db && session > 0 &&
+           write_row("UPDATE session SET containment=1 WHERE id=?1 AND containment=-1 AND ended_at IS NULL",
+                     1, &session);
+}
+
+bool od_store_fact(int64_t session, int32_t kind, bool allowed, const uint8_t *host, size_t n,
+                   const uint8_t *method, size_t m)
+{
+    if (!db || session <= 0 || kind < 1 || kind > 3 || n > 253 || m > 12) return false;
+    sqlite3_stmt *stmt = NULL;
+    const char *sql = "INSERT INTO fact(session_id,kind,allowed,recorded_at,host,method,source)"
+                      " SELECT id,?2,?3,unixepoch(),?4,?5,1 FROM session"
+                      " WHERE id=?1 AND ended_at IS NULL AND containment=1";
+    bool ok = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK &&
+              sqlite3_bind_int64(stmt, 1, session) == SQLITE_OK &&
+              sqlite3_bind_int(stmt, 2, kind) == SQLITE_OK &&
+              sqlite3_bind_int(stmt, 3, allowed) == SQLITE_OK &&
+              sqlite3_bind_text(stmt, 4, n ? (const char *)host : "", (int)n, SQLITE_STATIC) == SQLITE_OK &&
+              sqlite3_bind_text(stmt, 5, m ? (const char *)method : "", (int)m, SQLITE_STATIC) == SQLITE_OK &&
+              sqlite3_step(stmt) == SQLITE_DONE && sqlite3_changes(db) == 1;
+    return sqlite3_finalize(stmt) == SQLITE_OK && ok;
 }
 
 bool od_store_end_session(int64_t session, int32_t code)
 {
-    return db != NULL && session > 0 &&
-           write_row("UPDATE session SET ended_at=unixepoch(), exit_code=?2 WHERE id=?1 AND ended_at IS NULL",
-                     2, (int64_t[]){session, code});
+    return db && session > 0 && code >= -1 && code <= 255 &&
+           write_row("UPDATE session SET ended_at=unixepoch(), exit_code=nullif(?2,-1)"
+                     " WHERE id=?1 AND ended_at IS NULL", 2, (int64_t[]){session, code});
 }

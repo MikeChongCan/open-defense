@@ -1,0 +1,185 @@
+namespace od_desktop
+
+priv fn known(value: str) -> str {
+    if value.is_empty() { "unknown" } else { od_protocol.visible(value, 256) }
+}
+
+priv fn agent_name(agent: str) -> str {
+    match agent { "claude" => "Claude Code", "codex" => "Codex", _ => "unknown" }
+}
+
+priv fn timestamp(seconds: u64) -> str {
+    if seconds == 0 || seconds > 9223372036 { return "unknown" }
+    let time = std.time.Timestamp { ns: seconds.to_i64() * 1000000000 }
+    std.time.format_rfc3339(time).replace("T", " ").replace("Z", "")
+}
+
+priv fn fitted(mut v: ui.View<Action>, text: str, font: ui.Font, width: f32) -> str {
+    if v.measure_text(text, font) <= width { return text.clone() }
+    let budget = width - v.measure_text("…", font)
+    let lo: u64 = 0
+    let hi = text.len()
+    while hi > lo {
+        let mid = lo + (hi - lo + 1) / 2
+        let end = text.floor_char_boundary(mid)
+        if v.measure_text(text[0..end], font) <= budget { lo = mid } else { hi = mid - 1 }
+    }
+    let prefix = text[0..text.floor_char_boundary(lo)].clone()
+    prefix.push("…")
+    prefix
+}
+
+priv struct Cells {
+    one: str
+    two: str
+    three: str
+    four: str
+    five: str
+}
+
+priv fn columns(b: Browser, i: u64) -> Cells {
+    if activity(b) {
+        let e = b.page.events[i]
+        return Cells {
+            one: timestamp(e.time), two: known(e.host), three: known(e.method),
+            four: known(e.decision), five: known(e.source),
+        }
+    }
+    let r = b.page.sessions[i]
+    Cells {
+        one: agent_name(r.agent), two: known(r.project), three: timestamp(r.started),
+        four: known(r.state), five: known(r.containment),
+    }
+}
+
+priv fn headings(events: bool) -> Cells {
+    if events {
+        return Cells { one: "Time (UTC)", two: "Host", three: "Method", four: "Decision", five: "Source" }
+    }
+    Cells { one: "Agent", two: "Project", three: "Start (UTC)", four: "State", five: "Mode" }
+}
+
+priv fn cell(mut v: ui.View<Action>, title: str, text: str, width: f32, ink: ui.Color, head: bool) -> bool {
+    let font = if head { ui.Font.sized(12.0, ui.FACE_MEDIUM) } else { ui.Font.sized(13.0, ui.FACE_REGULAR) }
+    let style = v.style(ui.Style { font, color: .Some(ink) })
+    let visible = fitted(mut v, text, font, width - 2.0)
+    v.text_box(title, visible, .Fixed(width), .Hug, style)
+    if !head { v.decorative() }
+    visible != text
+}
+
+priv fn table_row(mut v: ui.View<Action>, p: Colors, b: Browser, i: u64, head: bool) {
+    let events = activity(b)
+    let titles = headings(events)
+    let cells = if head { titles.clone() } else { columns(b, i) }
+    let selected = !head && b.selected == i
+    let ink = if head { p.secondary } else { p.ink }
+    let style = if head { v.style(ui.Style {}) } else { selectable(mut v, p, selected) }
+    let height: f32 = if head { 30.0 } else { 40.0 }
+    let key = if head { "columns" } else { "row-${row_id(b, i)}" }
+    // Two dividers, the table insets, cell gaps and selection gutter are fixed.
+    let room = v.width() - SIDEBAR - INSPECTOR - 2.0 - 40.0 - 20.0 - 30.0 - 16.0
+    let first: f32 = if events { 142.0 } else { 86.0 }
+    let third: f32 = if events { 76.0 } else { 142.0 }
+    let fourth: f32 = if events { 70.0 } else { 80.0 }
+    let fifth: f32 = if events { 76.0 } else { 94.0 }
+    let second = std.num.max(66.0, room - first - third - fourth - fifth)
+    let label = "${cells.one}, ${cells.two}, ${cells.three}, ${cells.four}, ${cells.five}"
+    v.stack(key, ui.Box { h: .Fixed(height) }) { mut v =>
+        let truncated = false
+        v.row("cells", ui.Box {
+            gap: 6.0, align: .Center, h: .Fill, pad: ui.Insets.xy(10.0, 0.0), style,
+        }) { mut v =>
+            if !head {
+                v.on_click(.Pick(i))
+                v.describe_label(label)
+                v.describe_radio(selected)
+            }
+            if selected {
+                v.system_symbol("check", "checkmark", 16.0, 12.0, 0, .Color { color: p.blue })
+                v.decorative()
+            } else { v.spacer("gutter", .Fixed(16.0), .Fixed(16.0)) }
+            let a = cell(mut v, titles.one, cells.one, first, ink, head)
+            let c = cell(mut v, titles.two, cells.two, second, if cells.two == "unknown" { p.warning } else { ink }, head)
+            let d = cell(mut v, titles.three, cells.three, third, ink, head)
+            let caution = cells.four == "deny" || cells.four == "failed" || cells.four == "interrupted"
+            let e = cell(mut v, titles.four, cells.four, fourth, if caution { p.warning } else { ink }, head)
+            let gap = cells.five == "unknown" || cells.five == "uncontained"
+            let f = cell(mut v, titles.five, cells.five, fifth, if gap { p.warning } else { ink }, head)
+            truncated = a || c || d || e || f
+        }
+        // last_id() here would identify the last text leaf, not the clickable row.
+        let id = v.scope_id().child("cells")
+        if truncated && v.hover_within(id) {
+            ui.kit.tooltip_with(mut v, "tip", true, label, if p.light { .Light } else { .Dark },
+                                ui.kit.TooltipConfig { max_width: 480.0, side: .Bottom })
+        }
+    }
+}
+
+priv fn option(mut v: ui.View<Action>, p: Colors, b: Browser, filter: Filter, name: str) {
+    let on = b.filter == filter
+    let style = selectable(mut v, p, on)
+    v.row(name, ui.Box { w: .Hug, h: .Fixed(29.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(9.0, 0.0), style }) { mut v =>
+        v.on_click(.Show(filter))
+        v.describe_label("Show $name events")
+        v.describe_radio(on)
+        if on {
+            v.system_symbol("check", "checkmark", 13.0, 11.0, 0, .Color { color: p.blue })
+            v.decorative()
+        }
+        let font = type_style(mut v, if on { p.blue } else { p.secondary }, 13.0, ui.FACE_MEDIUM)
+        v.text("title", name, font)
+    }
+}
+
+priv fn table(mut v: ui.View<Action>, p: Colors, b: Browser) {
+    v.row("tools", ui.Box { h: .Fixed(36.0), align: .Center, gap: 5.0 }) { mut v =>
+        if activity(b) {
+            option(mut v, p, b, .All, "All")
+            option(mut v, p, b, .Denied, "Denied")
+            option(mut v, p, b, .Unknown, "Unknown")
+            v.spacer("space", .Fill, .Fill)
+            button(mut v, p, "back", "Sessions", .Go(.Sessions))
+        } else {
+            label(mut v, "order", "Newest sessions first", p.secondary, 13.0, ui.FACE_MEDIUM)
+        }
+    }
+    if count(b) == 0 {
+        if activity(b) {
+            let note = if b.filter != .All { "No events match this filter." }
+                else if b.session.containment == "uncontained" { "Network activity is unknown for an uncontained session." }
+                else { "Only requests seen by the proxy appear here." }
+            empty(mut v, p, "waveform.path.ecg", "No events", note)
+        } else {
+            empty(mut v, p, "rectangle.stack", "No sessions", "Start a session with open-defense run claude or open-defense run codex.")
+        }
+        return
+    }
+    v.col("rows", ui.Box { h: .Fill }) { mut v =>
+        v.describe_pane_title(if activity(b) { "Session events" } else { "Sessions" })
+        table_row(mut v, p, b, 0, true)
+        separator(mut v, "rule", p, false)
+        for i in 0..count(b) { table_row(mut v, p, b, i, false) }
+    }
+    v.row("paging", ui.Box { gap: 8.0, align: .Center, h: .Fixed(32.0) }) { mut v =>
+        let title = if b.history.is_empty() { "Latest" } else { "Page ${b.history.len() + 1}" }
+        label(mut v, "position", "$title  ·  ${b.selected + 1} of ${count(b)}", p.secondary, 12.0, ui.FACE_MEDIUM)
+        if !b.history.is_empty() {
+            button(mut v, p, "latest", "Latest", .Latest)
+            button(mut v, p, "newer", "Newer", .Newer)
+        }
+        if b.page.more { button(mut v, p, "older", "Older", .Older) }
+    }
+}
+
+priv fn table_keys(mut v: ui.View<Action>, b: Browser) {
+    if b.section == .Activity { v.key(.Left, ui.Mods {}, .Go(.Sessions)) }
+    if b.link != .Online || count(b) == 0 { return }
+    if b.selected > 0 { v.key(.Up, ui.Mods {}, .Pick(b.selected - 1)) }
+    if b.selected + 1 < count(b) { v.key(.Down, ui.Mods {}, .Pick(b.selected + 1)) }
+    if b.section == .Sessions { v.key(.Right, ui.Mods {}, .Go(.Activity)) }
+    v.key(.Home, ui.Mods {}, .Latest)
+    v.key(.PageDown, ui.Mods {}, .Older)
+    v.key(.PageUp, ui.Mods {}, .Newer)
+}

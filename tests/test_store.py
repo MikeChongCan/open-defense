@@ -29,7 +29,7 @@ class FirstStart(unittest.TestCase):
         with daemon(self.root):
             self.assertEqual(command(self.root, "status")["status"], "online")
         with sqlite3.connect(self.db) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (1,))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (2,))
             self.assertEqual(db.execute("SELECT agent,mode FROM policy ORDER BY agent").fetchall(), [(1, 1), (2, 1)])
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
 
@@ -83,7 +83,7 @@ class FirstStart(unittest.TestCase):
     def test_data_without_a_version_is_refused_and_kept(self):
         for statement in ["CREATE TABLE kept(value)", "PRAGMA application_id=7",
                           "CREATE TABLE kept(value); INSERT INTO kept VALUES(zeroblob(9000)); DROP TABLE kept",
-                          "PRAGMA user_version=2"]:
+                          "PRAGMA user_version=3"]:
             with self.subTest(statement):
                 self.db.unlink(missing_ok=True)
                 with sqlite3.connect(self.db) as db:

@@ -3,7 +3,7 @@
 Status: needs QA Mac. This has not been run on a window or with VoiceOver.
 
 On a QA Mac, record the Mac model, macOS version, Blood version, and VoiceOver settings. Build with
-`blood --frozen build od_desktop.main -o .build/voiceover-check` and run `.build/voiceover-check`.
+`scripts/build` and run `.build/open-defense-desktop --voiceover-proof`.
 The window contains 40 synthetic events and no user data.
 
 1. Turn on VoiceOver. Navigate to the events list and read the first event and its position.

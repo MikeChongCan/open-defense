@@ -21,7 +21,7 @@ pub fn proof_state() -> ProofState {
 
 pub fn proof_draw(s: ProofState, mut v: ui.View<ProofMsg>) {
     let at = s.list.shown()
-    let style = v.style(ui.Style { pad: ui.Insets.all(20.0) })
+    let style = v.style(ui.Style { pad: ui.Insets { left: 20.0, right: 20.0, top: 54.0, bottom: 20.0 } })
     let text = v.style(ui.Style {})
     v.col("root", ui.Box { h: .Fill, gap: 8.0, style }) { mut v =>
         v.text("title", "Synthetic events", text)
@@ -32,8 +32,11 @@ pub fn proof_draw(s: ProofState, mut v: ui.View<ProofMsg>) {
         }
         v.list("events", ui.Box { h: .Fixed(160.0) }, at) { mut v =>
             for i in at.first..at.end {
-                v.item(i, "Event ${i + 1}", ui.Font.body())
+                let name = "Event ${i + 1}"
+                v.item(i, if i == s.selected { "✓ $name" } else { name.clone() }, ui.Font.body())
                 v.on_click(.Select(i))
+                v.describe_label(name)
+                v.describe_radio(i == s.selected)
             }
         }
         v.text("detail", "Selected event ${s.selected + 1}: observed synthetic request.", text)

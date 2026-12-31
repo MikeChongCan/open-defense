@@ -125,7 +125,7 @@ int main(void) {
         ".claude/settings.json", ".claude/skills/test/SKILL.md", ".agents/skills/test/SKILL.md",
         ".codex/config.toml", ".codex/hooks.json", "nested/.codex/hooks.json",
         "nested/.mcp.json", "../state/state.sqlite3", "../.claude/settings.json",
-        "../.codex/config.toml", "../fixture-agent"};
+        "../.codex/config.toml", "../fixture-agent", ".open-defense/install-test/update.lock"};
     for (size_t i = 0; i < sizeof(write_denied) / sizeof(*write_denied); i++)
         REQUIRE(denied_file(write_denied[i], O_WRONLY));
     struct sockaddr_un local = {.sun_family = AF_UNIX};

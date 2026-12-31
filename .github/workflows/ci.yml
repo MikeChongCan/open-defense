@@ -44,3 +44,5 @@ jobs:
           .build/srt-host/node source/packages/protocol/generate.mjs --check
       - name: Test the daemon, srt-host and synthetic contained agents
         run: scripts/test-core
+      - name: Test the ad-hoc release archive without an account
+        run: scripts/release --dry-run --built

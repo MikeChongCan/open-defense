@@ -1,0 +1,172 @@
+namespace od_desktop
+
+priv fn sample(newest: u64) -> od_protocol.Page {
+    let page = od_protocol.Page { section: "sessions", more: true }
+    for i in 0..od_protocol.PAGE_SIZE {
+        page.sessions.push(od_protocol.Session { id: newest - i, agent: "claude",
+            project: "desktop-test-fixture", state: "running", containment: "contained" })
+    }
+    page
+}
+
+test "identity survives insertion and keyset paging uses the last displayed ID" {
+    let b = Browser {}
+    assert b.link == .Loading
+    assert !accept_page(mut b, sample(20))
+    assert b.session.id == 20
+    assert !navigate(mut b, .Pick(4))
+    assert !accept_page(mut b, sample(21))
+    assert b.selected == 5 && b.session.id == 16
+    assert navigate(mut b, .Older)
+    assert request(b).before == 13
+    assert !accept_page(mut b, sample(12))
+    assert b.session.id == 12
+    assert navigate(mut b, .Go(.Activity))
+    assert request(b).session == 12 && request(b).before == 0
+    assert navigate(mut b, .Go(.Sessions))
+    assert request(b).before == 13
+    assert navigate(mut b, .Newer)
+    assert request(b).before == 0 && !navigate(mut b, .Newer)
+}
+
+test "activity resolves an empty selection and filters apply before paging" {
+    let b = Browser {}
+    assert navigate(mut b, .Go(.Activity))
+    assert request(b).section == "sessions"
+    assert !accept_page(mut b, od_protocol.Page { section: "sessions" })
+    assert b.link == .Online && count(b) == 0
+    assert accept_page(mut b, sample(100))
+    assert request(b).section == "activity"
+    assert navigate(mut b, .Show(.Denied))
+    assert request(b).filter == "denied"
+    let denied = od_protocol.Page { section: "activity", more: true }
+    for i in 0..od_protocol.PAGE_SIZE {
+        denied.events.push(od_protocol.Event { id: 40 - i, decision: "deny", source: "enforced" })
+    }
+    assert !accept_page(mut b, move denied)
+    assert navigate(mut b, .Older)
+    assert request(b).before == 32
+    assert navigate(mut b, .Show(.Unknown))
+    assert request(b).before == 0 && request(b).filter == "unknown"
+    let item = od_protocol.Event { id: 1, host: "example.test", method: "GET", source: "observed", decision: "allow" }
+    assert !valid_rows(od_protocol.Page { section: "activity", events: [item] }, request(b))
+    assert !accept_page(mut b, od_protocol.Page { section: "activity",
+        events: [od_protocol.Event { id: 10, decision: "unknown", source: "unknown" }] })
+    assert columns(b, 0).five == "unknown"
+    assert columns(b, 0).two == "unknown"
+    assert !navigate(mut b, .Pick(1000))
+    assert b.selected == 0
+}
+
+test "only a live valid policy can open review" {
+    let b = Browser {}
+    lost(mut b, false)
+    assert b.link == .Offline
+    assert navigate(mut b, .Go(.Policy))
+    assert !accept_page(mut b, od_protocol.Page { section: "policy", claude: "provider", codex: "provider",
+        pending_agent: "codex", pending_mode: "offline" })
+    assert can_review(b)
+    lost(mut b, false)
+    assert b.link == .Lost && !can_review(b) && b.page.pending_agent.is_empty()
+    assert !accept_page(mut b, od_protocol.Page { section: "policy", claude: "provider", codex: "provider",
+        pending_agent: "codex", pending_mode: "other" })
+    assert b.link == .Lost && !can_review(b)
+    assert !accept_page(mut b, sample(10))
+    assert b.link == .Lost && b.session.id == 0
+}
+
+test "unexpected state and source labels cannot claim safety" {
+    let b = Browser {}
+    assert !accept_page(mut b, od_protocol.Page { section: "sessions", sessions: [
+        od_protocol.Session { id: 9, state: "safe", containment: "contained", agent: "claude" }] })
+    assert b.link == .Lost && b.session.id == 0
+    assert !accept_page(mut b, sample(10))
+    assert navigate(mut b, .Go(.Activity))
+    assert !accept_page(mut b, od_protocol.Page { section: "activity", events: [
+        od_protocol.Event { id: 10, decision: "allow", source: "safe" }] })
+    assert b.link == .Lost && count(b) == 0
+}
+
+test "a requested stop waits for draining then shows the start command state" {
+    provide { std.sys.Net.Live } {
+        let s = State { fetch: Fetch { inbox: std.bytes.Bytes.new() }, daemon: 2, stopped: true }
+        assert !accept_page(mut s.browser, sample(20))
+        finish_stop(mut s)
+        assert s.browser.link == .Online && s.stopped
+        s.daemon = 0
+        finish_stop(mut s)
+        assert s.browser.link == .Offline && !s.stopped && !s.browser.seen && count(s.browser) == 0
+        assert shell_quote("/Applications/Owner's Tools/Open Defense.app") ==
+            "'/Applications/Owner'\\''s Tools/Open Defense.app'"
+    }
+}
+
+test "a fragment is not a page and a disconnected or stalled peer loses the connection" {
+    provide { std.sys.Unix.Live, std.sys.Net.Live } {
+        let (read, write) = std.sys.Unix.pair_nonblocking()?
+        let fetch = Fetch { fd: std.os.into_raw(move read), inbox: std.bytes.Bytes.new(), deadline: 10 }
+        defer disconnect(mut fetch)
+        assert receive(mut fetch, 0).is_none()
+        let sent = try std.sys.Net.send(write, "{\"v\":")
+        assert sent.is_ok()
+        assert receive(mut fetch, 1).is_none()
+        std.sys.Net.close_quiet(move write)
+        let b = Browser {}
+        let .Some(partial) = receive(mut fetch, 2) else { assert false; return }
+        assert !accept_page(mut b, move partial)
+        assert b.link == .Lost && count(b) == 0
+        assert receive(mut fetch, 10).is_some()
+    }
+}
+
+test "only a complete bounded canonical frame can populate the desktop" {
+    provide { std.sys.Unix.Live, std.sys.Net.Live } {
+        let (read, write) = std.sys.Unix.pair_nonblocking()?
+        defer std.sys.Net.close_quiet(move write)
+        let fetch = Fetch { fd: std.os.into_raw(move read), inbox: std.bytes.Bytes.new(), deadline: 10 }
+        defer disconnect(mut fetch)
+        let text = std.json.encode(sample(20))
+        std.sys.Net.send(write, text)?
+        assert receive(mut fetch, 2).is_none()
+        std.sys.Net.send(write, "\n")?
+        assert receive(mut fetch, 3) == .Some(sample(20))
+        fetch.inbox.clear()
+        std.sys.Net.send(write, Vec.filled<u8>(4097, 'a'))?
+        assert receive(mut fetch, 4) == .Some(od_protocol.Page {})
+    }
+}
+
+test "window declarations fit the node budget without opening a host window" {
+    let v = ui.View.new<Action>(512, 1080.0, 660.0)
+    let s = State { fetch: Fetch { inbox: std.bytes.Bytes.new() } }
+    for i in 0..2 {
+        s.light = i == 1
+        let _ = accept_page(mut s.browser, sample(20))
+        for section in [Section.Sessions, Section.Activity, Section.Policy, Section.Findings] {
+            let _ = navigate(mut s.browser, .Go(section))
+            if section == .Activity {
+                let page = od_protocol.Page { section: "activity", more: true }
+                for j in 0..od_protocol.PAGE_SIZE {
+                    page.events.push(od_protocol.Event { id: 99 - j, source: "unknown", decision: "deny",
+                        host: "fake\n.example.test" })
+                }
+                let _ = accept_page(mut s.browser, move page)
+            }
+            if section == .Policy {
+                let _ = accept_page(mut s.browser,
+                    od_protocol.Page { section: "policy", claude: "provider", codex: "provider",
+                        pending_agent: "codex", pending_mode: "offline" })
+            }
+            assert s.browser.link == .Online || section == .Findings
+            v.begin()
+            draw(1, s, mut v)
+            v.finish_build()
+            assert v.node_count() > 10 && v.node_count() < 512
+        }
+        s.browser = Browser {}
+        lost(mut s.browser, false)
+        v.begin()
+        draw(1, s, mut v)
+        v.finish_build()
+    }
+}

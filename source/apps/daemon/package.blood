@@ -3,12 +3,14 @@ Package {
     entry: "od_daemon.main"
     caps: [.Env, .Net, .Clock, .Random, .Stdio]
     deps: [
+        Dep { name: "od_updates", allow_ffi: true },
         Dep { name: "od_protocol" }
         Dep { name: "od_ipc", caps: [.Env, .Net] }
         Dep { name: "od_store", allow_ffi: true }
     ]
     ffi: Ffi {
         symbols: ["od_is_desktop", "od_setup", "od_stopping", "od_cleanup",
+                  "od_manage", "od_draining", "od_quiet",
                   "od_spawn", "od_finish", "od_reap", "od_reap_all", "od_send_terminal"]
         macos: Link {
             c_sources: ["identity.m", "platform.c", "session.c"]
