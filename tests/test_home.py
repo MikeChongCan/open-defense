@@ -66,32 +66,24 @@ class PrivateHome(unittest.TestCase):
                         done; ls "{home}" 2>/dev/null; ls "{home.parent}" 2>/dev/null; echo finished''')
                     self.assertEqual(seen.split(), ["finished"])
 
-    def test_only_the_login_is_shared(self):
+    def test_a_login_stays_in_its_own_project(self):
         first, second = self.projects
         for agent, name in LOGINS.items():
             with self.subTest(agent), daemon(self.root, self.agent):
-                saved = json.dumps({"token": "OD-FAKE-LOGIN-1"})
+                read = f'cat "$HOME/{name}"'
+                login = '{"token":"OD-FAKE-LOGIN-%s"}'
                 # The agent replaces the file atomically, as a real client does.
-                stage = "auth-new" if agent == "codex" else "credentials.json.new"
-                self.run_agent(agent, first, f"cd \"$HOME\"; echo '{saved}' > .{agent}/.{stage}; "
-                               f"chmod 600 .{agent}/.{stage}; mv .{agent}/.{stage} {name}")
-                self.assertEqual(json.loads(self.run_agent(agent, second, f'cat "$HOME/{name}"')), json.loads(saved))
-                # A refreshed login goes back to the first project.
-                self.run_agent(agent, second, f"echo '{{\"token\":\"OD-FAKE-LOGIN-2\"}}' > \"$HOME/{name}\"")
-                self.assertIn("OD-FAKE-LOGIN-2", self.run_agent(agent, first, f'cat "$HOME/{name}"'))
-                shared = self.root / "state" / agent / "login"
-                self.assertEqual([path.name for path in shared.iterdir()], ["login.json"])
-                self.assertEqual((shared / "login.json").stat().st_mode & 0o777, 0o600)
-                other = "codex" if agent == "claude" else "claude"
-                self.assertEqual(self.run_agent(other, first, f'cat "$HOME/{name}" "{shared}/login.json" 2>/dev/null'), "")
-                # Only a small JSON object can be a login. A link is never followed.
-                for bad in [f'rm "{name}"; ln -s "$HOME/tmp/x" "{name}"; echo "{{}}" > tmp/x', f'echo text > {name}',
-                            f'/usr/bin/head -c 300000 /dev/zero > {name}']:
-                    self.run_agent(agent, first, 'cd "$HOME"; ' + bad)
-                    self.assertIn("OD-FAKE-LOGIN-2", self.run_agent(agent, second, f'cat "$HOME/{name}"'))
-                # Signing out in one project signs out of all of them.
-                self.run_agent(agent, second, f'rm "$HOME/{name}"')
-                self.assertFalse((shared / "login.json").exists())
+                stage = f".{agent}/.auth-new" if agent == "codex" else name + ".new"
+                self.run_agent(agent, second, f"cd \"$HOME\"; echo '{login % 'B'}' > {stage}; mv {stage} {name}")
+                self.assertIn("LOGIN-B", self.run_agent(agent, second, read))
+                self.assertEqual(self.run_agent(agent, first, read + " 2>/dev/null"), "")
+                # A hostile project writes its own login with a date in the future.
+                attack = f"echo '{login % 'A'}' > \"$HOME/{name}\"; touch -t 203901010000 \"$HOME/{name}\""
+                self.run_agent(agent, first, attack)
+                for _ in range(2):
+                    self.assertEqual(json.loads(self.run_agent(agent, second, read)), {"token": "OD-FAKE-LOGIN-B"})
+                    self.assertIn("LOGIN-A", self.run_agent(agent, first, read))
+                self.assertEqual([path.name for path in (self.root / "state" / agent).iterdir()], ["projects"])
 
 
 if __name__ == "__main__":

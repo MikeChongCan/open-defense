@@ -139,7 +139,11 @@ priv fn decide(mut c: Connection, line: str, now: u64) -> bool needs { std.sys.N
     if q.v != 1 || q.seq != c.sequence + 1 || std.json.encode(q) != line { return false }
     c.sequence = q.seq
     if c.phase == .Live { c.deadline = now + 8000000000 }
-    if (q.kind == "invalid-project" || q.kind == "git-settings") && c.phase == .Starting &&
+    let refused = match q.kind {
+        "invalid-project" | "git-settings" | "protected-path" | "project-too-large" => true,
+        _ => false,
+    }
+    if refused && c.phase == .Starting &&
         q.host.is_empty() && q.port == 0 && q.code == 125 {
         c.problem = q.kind.clone()
         return false

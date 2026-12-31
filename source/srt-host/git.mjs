@@ -1,71 +1,100 @@
 import { execFile } from 'node:child_process'
-import { closeSync, constants, openSync, readdirSync, readSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { closeSync, constants, openSync, readFileSync, readSync, realpathSync } from 'node:fs'
+import { readdir } from 'node:fs/promises'
+import { dirname, isAbsolute, join } from 'node:path'
 import { setImmediate as pause } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { fixed, inside, present } from './names.mjs'
-
-export class GitUnreadable extends Error {}
+import { Protection } from './links.mjs'
+import { present, Refused } from './names.mjs'
 
 const run = promisify(execFile)
+const scanLimit = 9000
+const parallel = 32
 
-/** Read a small file without following a final link or waiting on a pipe. */
+/** Read the start of a file without waiting on a pipe. */
 function head(path) {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
   try {
     const data = Buffer.alloc(4096)
     return data.toString('utf8', 0, readSync(fd, data, 0, data.length, 0))
   } finally { closeSync(fd) }
 }
 
-/** Git accepts a repository only if HEAD is a link, a ref or an object name. */
-function isHead(folder, entry) {
-  if (entry.isSymbolicLink()) return true
-  return entry.isFile() && /^(ref:|[0-9a-f]{40})/i.test(head(join(folder, entry.name)))
-}
+// Keep each `..` in the path. After a link it leads to the parent of the target.
+const from = (folder, path) => path.startsWith('/') ? path : folder + '/' + path
 
 function real(path) {
   try { return realpathSync.native(path) } catch { return path }
 }
 
+/** Git accepts a repository only if HEAD is a link, a ref or an object name. */
+function isHead(path, entry) {
+  return entry.isSymbolicLink() || (entry.isFile() && /^(ref:|[0-9a-f]{40})/i.test(head(path)))
+}
+
 /** The repository and shared folders that a .git file, folder or link selects. */
 function repository(entry, worktree) {
   let folder = entry
-  if (worktree) {
-    const stat = present(real(entry))
-    if (stat?.isFile()) {
-      const target = head(real(entry)).match(/^gitdir: ([^\r\n]+)/)?.[1]
-      if (!target) return
-      folder = resolve(worktree, target)
-    }
+  if (worktree && present(real(entry))?.isFile()) {
+    const target = head(entry).match(/^gitdir: ([^\r\n]+)/)?.[1]
+    if (!target) return
+    folder = from(worktree, target)
   }
-  const pointer = join(folder, 'commondir')
-  const common = present(pointer) ? resolve(real(folder), head(real(pointer)).trim()) : folder
+  const pointer = folder + '/commondir'
+  const common = present(real(pointer))?.isFile() ? from(folder, head(pointer).trim()) : folder
   return { folder, common, worktree }
 }
 
-/** Find each repository below the project, and the one that contains it. */
-async function repositories(project, linked) {
-  const found = []
+/**
+ * Find each repository and each agent file in the project. Folders are read in
+ * parallel, because most of the time is spent in the kernel.
+ */
+async function scan(project, protection, names) {
+  const repos = []
+  const agent = []
   const folders = [project]
-  for (let count = 0; folders.length; count++) {
-    if (count % 500 === 499) await pause()
-    const folder = folders.pop()
-    for (const entry of readdirSync(folder, { withFileTypes: true })) {
-      const name = entry.name.toLowerCase()
-      const path = join(folder, entry.name)
-      if (name === '.git') found.push(repository(path, folder))
-      else if (name === 'head' && isHead(folder, entry)) found.push(repository(folder))
-      else if (entry.isDirectory()) folders.push(path)
-      else if (entry.isSymbolicLink() && linked.has(name)) found.push({ link: path })
+  function check(folder, entry) {
+    const path = join(folder, entry.name)
+    const name = entry.name.toLowerCase()
+    if (names.has(name)) agent.push(path)
+    if (name === '.git') repos.push(repository(path, folder))
+    else if (name === 'head' && isHead(path, entry)) repos.push(repository(folder))
+    else if (entry.isDirectory()) folders.push(path)
+  }
+  await new Promise((resolve, reject) => {
+    let reading = 0
+    function next() {
+      while (reading < parallel && folders.length) {
+        const folder = folders.pop()
+        reading++
+        readdir(folder, { withFileTypes: true }).then(entries => {
+          reading--
+          protection.checkTime()
+          for (const entry of entries) check(folder, entry)
+          next()
+        }).catch(reject)
+      }
+      if (!reading) resolve()
     }
-  }
+    next()
+  })
+  return { repos, agent }
+}
+
+/** Repositories that contain the project, and the agent files up to the last one. */
+function above(project, account, names) {
+  const repos = []
+  const agent = []
+  let waiting = []
   for (let folder = dirname(project); folder !== '/'; folder = dirname(folder)) {
+    // The account's own agent profile is not project data.
+    if (folder !== account) waiting.push(...[...names].map(name => join(folder, name)).filter(present))
     if (!present(join(folder, '.git'))) continue
-    found.push(repository(join(folder, '.git'), folder))
-    break
+    repos.push(repository(join(folder, '.git'), folder))
+    agent.push(...waiting)
+    waiting = []
   }
-  return found.filter(Boolean)
+  return { repos, agent }
 }
 
 // Do not use the /usr/bin/git shim. It opens an installer window if the
@@ -75,65 +104,107 @@ async function findGit() {
     .then(result => [result.stdout.trim()], () => [])
   const programs = [...developer, '/Library/Developer/CommandLineTools'].map(path => join(path, 'usr/bin/git'))
   const git = [...programs, '/opt/homebrew/bin/git'].find(path => isAbsolute(path) && present(path))
-  if (!git) throw new GitUnreadable('No git program')
+  if (!git) throw new Refused('git-settings')
   return git
 }
 
-/** `git config --list` only parses files. It starts no hook, filter or monitor. */
-async function settings(git, account, args) {
-  const { stdout } = await run(git, [...args, '--list', '--includes', '--show-origin', '-z'], {
-    cwd: '/', timeout: 5000, maxBuffer: 4 << 20,
-    env: { HOME: account, PATH: '/usr/bin:/bin', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
-  })
-  const fields = stdout.split('\0')
-  const values = []
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    const split = fields[i + 1].indexOf('\n')
-    if (split === -1) continue
-    values.push({ origin: fields[i].replace(/^file:/, ''), key: fields[i + 1].slice(0, split).toLowerCase(),
-      value: fields[i + 1].slice(split + 1).replace(/^~(?=\/)/, account) })
+/** Read git settings files, and each file that they can include. */
+class Settings {
+  constructor(git, account, protection) {
+    Object.assign(this, { git, account, protection })
   }
-  return values
+
+  /** `git config --list` only parses files. It starts no hook, filter or monitor. */
+  async list(args) {
+    const { stdout } = await run(this.git, ['config', ...args, '--list', '-z'], {
+      cwd: '/', timeout: 5000, maxBuffer: 4 << 20, env: { HOME: this.account, PATH: '/usr/bin:/bin' },
+    })
+    return stdout.split('\0').slice(0, -1)
+  }
+
+  /** The system and account settings. They apply to each repository. */
+  async shared() {
+    const fields = await this.list(['--show-origin', '--includes'])
+    const files = fields.filter((_, i) => i % 2 === 0).map(origin => origin.replace(/^file:/, ''))
+    const seen = new Set()
+    const values = []
+    for (const file of new Set(files.filter(isAbsolute))) values.push(...await this.file(file, seen))
+    return values
+  }
+
+  /**
+   * The hook folders that a file names. An `includeIf` counts also if its
+   * condition is false now, because a new branch can make it true.
+   */
+  async file(path, seen) {
+    this.protection.protect(path)
+    const place = real(path)
+    if (seen.has(place) || !present(place)) return []
+    seen.add(place)
+    const values = []
+    for (const item of await this.list(['--file', place, '--no-includes'])) {
+      const split = item.indexOf('\n')
+      if (split === -1) continue
+      const key = item.slice(0, split).toLowerCase()
+      const value = item.slice(split + 1)
+      if (key === 'core.hookspath' || key === 'core.worktree') values.push({ key, value: this.expand(value) })
+      if (/^include(if\..*)?\.path$/s.test(key))
+        values.push(...await this.file(from(dirname(path), this.expand(value)), seen))
+    }
+    return values
+  }
+
+  expand(value) {
+    if (/^~[^/]|^%\(/.test(value)) throw new Refused('git-settings')
+    return value.replace(/^~(?=\/|$)/, this.account)
+  }
 }
 
-/** The settings files that git reads, and the hook folders they select. */
-function selected({ folder, worktree }, values) {
-  const bases = worktree ? [worktree] : [folder]
-  for (const { key, value } of values) if (key === 'core.worktree') bases.push(resolve(folder, value))
-  return values.flatMap(({ origin, key, value }) => {
-    const paths = isAbsolute(origin) ? [resolve(origin)] : []
-    if (key === 'core.hookspath') paths.push(...bases.map(base => resolve(base, value)))
-    if (/^include(if\..*)?\.path$/s.test(key)) paths.push(resolve(dirname(origin), value))
-    return paths
-  })
+async function protectRepository({ folder, common, worktree }, settings, shared, protection, project) {
+  for (const path of new Set([folder, common]))
+    protection.protect(path, { named: path.endsWith('/.git') })
+  const files = [common + '/config', folder + '/config.worktree'].filter(path => present(real(path)))
+  const seen = new Set()
+  const values = [...shared]
+  // Thousands of nested repositories can exist. A key or section name is always
+  // plain text in the file, so start git only for a file that can matter.
+  const outer = worktree && !worktree.startsWith(project + '/')
+  const wanted = shared.length ? /hookspath|include|worktree/i : /hookspath|include/i
+  for (const file of files)
+    if (outer || wanted.test(readFileSync(file, 'latin1'))) values.push(...await settings.file(file, seen))
+  const bases = [worktree ?? folder]
+  for (const { key, value } of values) if (key === 'core.worktree') bases.push(from(folder, value))
+  for (const { key, value } of values)
+    if (key === 'core.hookspath') for (const base of bases) protection.protect(from(base, value), { flat: true })
 }
 
 /**
- * Deny rules for everything that git outside the sandbox would load from this
- * project. The caller denies each .git and HEAD by name. This adds the places
- * that settings and pointer files select. An unreadable setting stops the start.
+ * Deny rules for everything that git or an agent outside the sandbox would load
+ * from this project. The caller denies the names themselves. This adds the
+ * places that settings, pointer files and links select.
  */
-export async function gitRules(project, account, names) {
+export async function projectRules(project, account, protectedNames, limit = scanLimit) {
+  const names = new Set(protectedNames.map(name => name.toLowerCase()))
+  const protection = new Protection(project, performance.now() + limit)
   try {
-    const found = await repositories(project, new Set(names.map(name => name.toLowerCase())))
-    const paths = found.filter(item => item.link).map(item => item.link)
-    const repos = found.filter(item => !item.link)
-    const git = repos.length ? await findGit() : ''
-    for (const repo of repos) {
-      paths.push(repo.folder, repo.common)
-      if (!present(real(repo.folder))) continue
-      const files = [join(repo.common, 'config'), join(repo.folder, 'config.worktree')].filter(present)
-      // A newer repository format can stop this git. Then read each file alone.
-      const values = await settings(git, account, ['--git-dir=' + repo.folder, 'config']).catch(async () =>
-        (await Promise.all([['--global'], ...files.map(file => ['--file', file])]
-          .map(args => settings(git, account, ['config', ...args])
-            .catch(error => { if (args[0] === '--global') return []; throw error })))).flat())
-      paths.push(...selected(repo, values))
+    const found = await scan(project, protection, names)
+    const outer = above(project, account, names)
+    for (const path of [...found.agent, ...outer.agent]) protection.protect(path, { named: true })
+    const repos = [...outer.repos, ...found.repos].filter(Boolean)
+    if (repos.length) {
+      const settings = new Settings(await findGit(), account, protection)
+      const shared = await settings.shared()
+      const next = repos.values()
+      await Promise.all(Array.from({ length: 8 }, async () => {
+        for (const repo of next) {
+          protection.checkTime()
+          await protectRepository(repo, settings, shared, protection, project)
+          await pause()
+        }
+      }))
     }
-    const parts = [...new Set(paths)].filter(path => inside(project, path) || inside(project, real(path)))
-    const rules = parts.flatMap(path => [...fixed(project, path), ...fixed(project, real(path))])
-    return [...new Map(rules.map(rule => [JSON.stringify(rule), rule])).values()]
-  } catch {
-    throw new GitUnreadable('Git settings unavailable')
+  } catch (error) {
+    throw error instanceof Refused ? error : new Refused('git-settings')
   }
+  return [...protection.rules.values()]
 }

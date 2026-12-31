@@ -2,9 +2,8 @@ import { once } from 'node:events'
 import { fstatSync, statSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { Control } from './control.ts'
-import { GitUnreadable } from './git.mjs'
-import { shareLogin } from './login.ts'
-import { InvalidProject, prepare } from './sandbox.mjs'
+import { Refused } from './names.mjs'
+import { prepare } from './sandbox.mjs'
 
 // The daemon makes the helper the leader of a new group. On control loss
 // stop the whole group, even if a child is blocked or ignoring signals.
@@ -19,14 +18,13 @@ for (const event of ['uncaughtException', 'unhandledRejection', 'SIGTERM', 'SIGH
 for (const event of ['SIGINT', 'SIGQUIT', 'SIGTSTP']) process.on(event, () => {})
 process.kill(-process.pid, 0)
 const daemon = new Control(new Socket({ fd: 3, readable: true, writable: true }), stop)
-const [project, home, executable, guard, state, terminal, name, login] = process.argv.slice(2)
+const [project, home, executable, guard, state, terminal] = process.argv.slice(2)
 const timer = setInterval(async () => { if (!await daemon.ask('ping')) stop() }, 2000)
 
 let code = 125
 let outcome = 'exit'
 try {
   if (terminal && fstatSync(4).rdev !== statSync(terminal).rdev) throw new Error('Wrong terminal')
-  const saveLogin = login ? shareLogin(name, home, login) : () => {}
   const sandbox = await prepare({ project, home, executable, guard, state, terminal }, [],
     async ({ host, port }) => daemon.ask('connect', host, port),
     async (_request, info) => {
@@ -46,14 +44,11 @@ try {
     if (!await daemon.ask('started')) stop()
     const [status] = await ended
     code = status ?? 128
-    // If this fails, the next session in this project saves the newer file.
-    try { saveLogin() } catch {}
   } finally {
     await sandbox.close()
   }
 } catch (error) {
-  if (error instanceof InvalidProject) outcome = 'invalid-project'
-  if (error instanceof GitUnreadable) outcome = 'git-settings'
+  if (error instanceof Refused) outcome = error.outcome
   // Errors from srt may contain a URL, an environment value or a command.
   // Send a fixed diagnostic only. Never run the unwrapped command.
   code = 125

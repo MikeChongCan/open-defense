@@ -4,8 +4,8 @@ import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join, isAbsolute } from 'node:path'
 import { generateCa, SandboxManager as srt } from '@anthropic-ai/sandbox-runtime'
-import { gitRules } from './git.mjs'
-import { anywhere, inside, literal } from './names.mjs'
+import { projectRules } from './git.mjs'
+import { anywhere, inside, literal, Refused } from './names.mjs'
 
 const system = [
   '/System/Library', '/usr/bin', '/usr/lib', '/usr/libexec', '/usr/share', '/bin',
@@ -16,10 +16,8 @@ const system = [
 // A deny inside a project cannot protect an ancestor selected as the project.
 const privateFolders = new Set(['.claude', '.agents', '.codex', '.git', '.ssh', 'keychains'])
 const protectedNames = ['.claude', '.agents', '.codex', '.husky',
-  '.mcp.json', '.claude.json', 'AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md']
-// Git outside the sandbox runs programs that a repository's settings name. A
-// folder needs a .git entry or a HEAD file before git loads its settings.
-const repositoryNames = ['.git', 'HEAD']
+  '.claude-plugin', '.codex-plugin', '.cursor-plugin', '.worktreeinclude', '.mcp.json', '.claude.json',
+  'AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md']
 // The agent can change only this state in its private home. Settings, hooks,
 // skills, plugins, MCP servers and instructions are not on the list.
 const writableState = {
@@ -33,7 +31,9 @@ const writableState = {
 }
 const quote = text => "'" + text.replaceAll("'", "'\\''") + "'"
 
-export class InvalidProject extends Error {}
+class InvalidProject extends Refused {
+  constructor() { super('invalid-project') }
+}
 
 export async function profile({ project, home, executable, guard, state, terminal }, filterRequest) {
   // The helper and agent both have a private HOME. Resolve the account's
@@ -43,28 +43,27 @@ export async function profile({ project, home, executable, guard, state, termina
   const keychains = [login, join(home, 'Library/Keychains')].map(literal)
   for (const path of [project, home, executable, guard]) {
     if (!isAbsolute(path) || path === '/' || realpathSync(path) !== path || /[\0-\x1f*?[\]]/.test(path))
-      throw new InvalidProject('Use separate, canonical paths without control or glob characters')
+      throw new InvalidProject()
   }
   if (project.split('/').some(part => privateFolders.has(part.toLowerCase())) ||
       [project, home, executable].some(path => inside(path, login) || inside(login, path)))
-    throw new InvalidProject('An agent settings or key folder cannot be a project')
+    throw new InvalidProject()
   if (!statSync(project).isDirectory() || !statSync(home).isDirectory() ||
       !statSync(executable).isFile() || inside(project, home) || inside(home, project) ||
       inside(project, guard) || inside(home, guard) || inside(guard, project) ||
       inside(project, executable) || inside(home, executable) ||
       (state && (inside(project, state) || inside(state, project))))
-    throw new InvalidProject('Project, private home, executable and guard must be separate')
+    throw new InvalidProject()
   // Pinned srt accepts the in-memory PEM pair directly. Its default generator
   // persists a key. Do not pass this object through the file config parser.
   const { certPem, keyPem } = generateCa()
   const denyWrite = ['/private/tmp/claude', '/tmp/claude', guard, executable].map(literal)
-  for (const name of [...protectedNames, ...repositoryNames]) denyWrite.push(...anywhere(project, name))
-  // A repository built in the private home could be moved into the project.
-  for (const name of repositoryNames) denyWrite.push(...anywhere(home, name))
-  const git = await gitRules(project, account, protectedNames)
-  if (git.some(rule => rule.path === project))
-    throw new InvalidProject('A git folder or hook folder cannot be a project')
-  denyWrite.push(...git)
+  // Git outside the sandbox runs programs that a repository's settings name. A
+  // folder needs a .git entry or a HEAD file before git loads its settings.
+  // extendProfile denies HEAD. A repository built in the private home could be
+  // moved into the project, so both rules cover the home too.
+  for (const name of ['.git', ...protectedNames]) denyWrite.push(...anywhere(project, name))
+  denyWrite.push(...anywhere(home, '.git'), ...await projectRules(project, account, protectedNames))
   const writable = Object.entries(writableState).flatMap(([folder, names]) =>
     names.map(name => name.includes('*') ? join(home, folder, name) : literal(join(home, folder, name))))
   // /dev/tty is the session's own terminal. No terminal can be opened by name.
@@ -98,25 +97,36 @@ export function agentEnv(home) {
   }
 }
 
-const profileStart = "/usr/bin/sandbox-exec -p '(version 1)\n(deny default (with message \""
-const deviceRule = '\n(allow file-ioctl (literal "/dev/tty"))\n'
-const profileEnd = ")' /bin/sh -c "
+const profileStart = "/usr/bin/sandbox-exec -p '"
+const profileEnd = "' /bin/sh -c "
+const profileForm = /^\(version 1\)\n\(deny default \(with message "[^"]*"\)\)\n[^]*\n\(allow file-ioctl \(literal "\/dev\/tty"\)\)\n[^]*\)$/
 
 /**
- * Add the two rules that srt has no setting for. Refuse any other profile form.
+ * Add the rules that srt has no setting for. Refuse any other profile form.
  * - Cloning a folder copies a .git or HEAD without a check on the names in it.
+ * - A HEAD file or link makes a folder a repository. Nothing with that name can be
+ *   created. An existing folder with that name stays writable.
  * - Terminal control is for one device. srt can only allow every terminal of the user.
  */
-export function extendProfile(wrapped, terminal) {
-  const single = [profileStart, deviceRule, profileEnd].every(text => wrapped.split(text).length === 2)
-  if (!single || /pseudo-tty|\/dev\/ttys|\/dev\/ptmx|file-clone/.test(wrapped) ||
+export function extendProfile(wrapped, { project, home, terminal }) {
+  const [before, rest, ...more] = wrapped.split(profileStart)
+  const end = rest?.indexOf(profileEnd) ?? -1
+  // srt writes a single quote inside a quoted argument as '"'"'.
+  const profile = rest?.slice(0, end).replaceAll(`'"'"'`, "'")
+  if (end === -1 || more.length || !profileForm.test(profile)) throw new Error('Unexpected sandbox profile')
+  // Folder names appear only in strings. Check the rules without them.
+  const strings = profile.match(/"(\\.|[^"\\])*"/g)
+  const rules = profile.replace(/"(\\.|[^"\\])*"/g, '""')
+  if (/pseudo-tty|file-clone/.test(rules) || strings.some(text => /^"\^?\/dev\/(ttys|ptmx)/.test(text)) ||
       (terminal && !/^\/dev\/ttys[0-9]{3,4}$/.test(terminal)))
     throw new Error('Unexpected sandbox profile')
-  const [before, after] = wrapped.split(profileEnd)
-  if (!before.includes(profileStart) || !before.includes(deviceRule)) throw new Error('Unexpected sandbox profile')
-  const rules = ['(deny file-clone (vnode-type DIRECTORY))']
-  if (terminal) rules.push('(allow file-ioctl (literal "' + terminal + '"))')
-  return before + ')\n' + rules.join('\n') + profileEnd.slice(1) + after
+  const heads = '(require-any ' + [project, home].map(folder => '(regex ' +
+    JSON.stringify('^' + folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/(.*/)?[hH][eE][aA][dD]$') + ')').join(' ') + ')'
+  const added = ['(deny file-clone (vnode-type DIRECTORY))',
+    '(deny file-write-create ' + heads + ')',
+    '(deny file-write* (require-all ' + heads + ' (require-not (vnode-type DIRECTORY))))']
+  if (terminal) added.push('(allow file-ioctl (literal "' + terminal + '"))')
+  return before + profileStart + [profile, ...added].join('\n').replaceAll("'", `'"'"'`) + rest.slice(end)
 }
 
 // srt injects its per-session proxy URLs after env setup. Change only the
@@ -158,7 +168,7 @@ export async function prepare(paths, args, ask, filter, maskedLogin) {
     if (wrapped === command || !wrapped.includes('/usr/bin/sandbox-exec') ||
         (maskedLogin && wrapped.includes(process.env[maskedLogin.name])))
       throw new Error('Sandbox wrapper unavailable')
-    return extendProfile(wrapped, paths.terminal)
+    return extendProfile(wrapped, paths)
   }
   try {
     await srt.initialize(config, ask, false)

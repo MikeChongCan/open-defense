@@ -74,16 +74,15 @@ static pid_t start(char **argv, char **env, int control, int slave) {
 // Each project has its own home, so that no session can prepare files for an
 // agent that works on a different project.
 static bool project_home(const char *state, const char *agent, const char *project,
-                         char *home, char *login, size_t size) {
+                         char *home, size_t size) {
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
     char key[33], path[PATH_MAX];
     CC_SHA256(project, (CC_LONG)strlen(project), digest);
     for (int i = 0; i < 16; ++i) snprintf(key + 2 * i, 3, "%02x", digest[i]);
     int base = snprintf(path, sizeof(path), "%s/%s", state, agent);
     if (base < 0 || (size_t)base > size - 64 || !od_private_dir(path)) return false;
-    snprintf(login, size, "%s/login", path);
     snprintf(home, size, "%s/projects", path);
-    if (!od_private_dir(login) || !od_private_dir(home)) return false;
+    if (!od_private_dir(home)) return false;
     snprintf(home, size, "%s/projects/%s", path, key);
     return od_private_dir(home);
 }
@@ -102,13 +101,13 @@ int32_t od_spawn(const uint8_t *root, size_t root_n, const uint8_t *cwd, size_t 
     char *guard = dirname(real);
     if (!guard || strlen(guard) > PATH_MAX - 32 || strlen(state) > PATH_MAX - 32) return -1;
     char node[PATH_MAX], helper[PATH_MAX], home[PATH_MAX], tmp[PATH_MAX], proxy[PATH_MAX], config[PATH_MAX];
-    char login[PATH_MAX], terminal[128];
+    char terminal[128];
     char *name = agent == 1 ? "claude" : "codex";
     snprintf(node, sizeof(node), "%s/srt-host/node", guard);
     snprintf(helper, sizeof(helper), "%s/srt-host/host.ts", guard);
     snprintf(proxy, sizeof(proxy), "%s/proxy", state);
     if (access(node, X_OK) || access(helper, R_OK)) return -3;
-    if (!project_home(state, name, project, home, login, sizeof(home))) return -5;
+    if (!project_home(state, name, project, home, sizeof(home))) return -5;
     // An explicit CODEX_HOME must already be a directory on first launch.
     int fits = snprintf(config, sizeof(config), "%s/.%s", home, name);
     if (fits < 0 || (size_t)fits >= sizeof(config)) return -5;
@@ -118,8 +117,9 @@ int32_t od_spawn(const uint8_t *root, size_t root_n, const uint8_t *cwd, size_t 
     char host_home[PATH_MAX + 8], host_tmp[PATH_MAX + 8];
     snprintf(host_home, sizeof(host_home), "HOME=%s", state);
     snprintf(host_tmp, sizeof(host_tmp), "TMPDIR=%s", proxy);
-    char *env[] = {host_home, host_tmp, "PATH=/usr/bin:/bin", NULL};
-    char *argv[] = {node, helper, project, home, executable, guard, state, terminal, name, login, NULL};
+    char *env[] = {host_home, host_tmp, "PATH=/usr/bin:/bin",
+                   "UV_THREADPOOL_SIZE=16", NULL}; // The project scan reads folders in parallel.
+    char *argv[] = {node, helper, project, home, executable, guard, state, terminal, NULL};
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return -1;
     int primary = -1, slave = -1;

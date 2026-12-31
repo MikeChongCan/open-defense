@@ -44,6 +44,8 @@ priv fn execute(cmd: od_protocol.Command) -> u8
         "missing-helper" => return failure("Sandbox startup failed. The bundled helper or Node executable is missing."),
         "invalid-project" => return failure("Sandbox startup failed. Choose a separate project outside the guard and private settings."),
         "git-settings" => return failure("Sandbox startup failed. The git settings of this project could not be read."),
+        "protected-path" => return failure("Sandbox startup failed. A git, hook or agent settings path or link cannot be protected. It can lead to the whole project, in a loop, or to an unsupported name."),
+        "project-too-large" => return failure("Sandbox startup failed. The project has too many folders to check in time. Choose a smaller folder."),
         "private-home" => return failure("Sandbox startup failed. A private home or temporary folder is unavailable."),
         "sandbox-unavailable" => return failure("Sandbox startup failed. Check srt and the session certificate. No agent retry."),
         _ => return failure("Request refused or daemon disconnected."),
