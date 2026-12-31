@@ -13,7 +13,8 @@ DAEMON = BUILD / "open-defense-daemon"
 
 
 def environment(root, executable=None):
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(root), "OD_STATE": str(root / "state")}
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(root), "OD_STATE": str(root / "state"),
+           "OD_ACCOUNT_HOME": str(root)}
     if executable:
         env.update(OD_CLAUDE=str(executable), OD_CODEX=str(executable))
     return env

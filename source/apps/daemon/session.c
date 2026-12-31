@@ -119,7 +119,10 @@ int32_t od_spawn(const uint8_t *root, size_t root_n, const uint8_t *cwd, size_t 
     snprintf(host_tmp, sizeof(host_tmp), "TMPDIR=%s", proxy);
     char *env[] = {host_home, host_tmp, "PATH=/usr/bin:/bin",
                    "UV_THREADPOOL_SIZE=16", NULL}; // The project scan reads folders in parallel.
-    char *argv[] = {node, helper, project, home, executable, guard, state, terminal, NULL};
+    // Tests set a synthetic account home. Otherwise the helper asks the OS.
+    char *account = getenv("OD_ACCOUNT_HOME");
+    if (!account) account = "";
+    char *argv[] = {node, helper, project, home, executable, guard, state, terminal, account, NULL};
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return -1;
     int primary = -1, slave = -1;

@@ -41,7 +41,7 @@ origin.on('upgrade', (_, socket) => { upgrades++; socket.destroy() })
 origin.listen(0, '127.0.0.1')
 await once(origin, 'listening')
 const { port } = origin.address()
-const paths = { project, home: join(root, 'home'), guard: realpathSync('.build'),
+const paths = { project, home: join(root, 'home'), account: root, guard: realpathSync('.build'),
   executable: realpathSync(process.execPath) }
 copyFileSync(join(import.meta.dirname, 'stream-client.mjs'), join(project, 'client.mjs'))
 let sandbox, child

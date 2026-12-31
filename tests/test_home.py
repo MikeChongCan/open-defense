@@ -64,7 +64,9 @@ class PrivateHome(unittest.TestCase):
                           cat "{home}/$name" 2>/dev/null
                           (echo x >> "{home}/$name") 2>/dev/null && echo "writable $name"
                         done; ls "{home}" 2>/dev/null; ls "{home.parent}" 2>/dev/null; echo finished''')
-                    self.assertEqual(seen.split(), ["finished"])
+                    # The only file is the guard's own mktemp in the reader's home.
+                    own = private_home(self.root, reader, second) / "bin/mktemp"
+                    self.assertEqual(seen.split(), [str(own), "finished"])
 
     def test_a_login_stays_in_its_own_project(self):
         first, second = self.projects

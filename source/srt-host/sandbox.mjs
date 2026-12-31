@@ -5,7 +5,8 @@ import { userInfo } from 'node:os'
 import { join, isAbsolute } from 'node:path'
 import { generateCa, SandboxManager as srt } from '@anthropic-ai/sandbox-runtime'
 import { projectRules } from './git.mjs'
-import { anywhere, inside, literal, Refused } from './names.mjs'
+import { anywhere, below, claudeFolder, inside, literal, pathFilters, Refused } from './names.mjs'
+import { installTools } from './tools.mjs'
 
 const system = [
   '/System/Library', '/usr/bin', '/usr/lib', '/usr/libexec', '/usr/share', '/bin',
@@ -35,11 +36,10 @@ class InvalidProject extends Refused {
   constructor() { super('invalid-project') }
 }
 
-export async function profile({ project, home, executable, guard, state, terminal }, filterRequest) {
+export async function profile({ project, home, executable, guard, state, terminal, account }, filterRequest) {
   // The helper and agent both have a private HOME. Resolve the account's
   // login directory from the OS without opening a Keychain or reading items.
-  const account = userInfo().homedir
-  const login = join(account, 'Library/Keychains')
+  const login = join(userInfo().homedir, 'Library/Keychains')
   const keychains = [login, join(home, 'Library/Keychains')].map(literal)
   for (const path of [project, home, executable, guard]) {
     if (!isAbsolute(path) || path === '/' || realpathSync(path) !== path || /[\0-\x1f*?[\]]/.test(path))
@@ -62,13 +62,17 @@ export async function profile({ project, home, executable, guard, state, termina
   // folder needs a .git entry or a HEAD file before git loads its settings.
   // extendProfile denies HEAD. A repository built in the private home could be
   // moved into the project, so both rules cover the home too.
-  for (const name of ['.git', ...protectedNames]) denyWrite.push(...anywhere(project, name))
-  denyWrite.push(...anywhere(home, '.git'), ...await projectRules(project, account, protectedNames))
+  // It also denies .claude, except for the checkouts in .claude/worktrees.
+  for (const name of ['.git', ...protectedNames])
+    if (name !== '.claude') denyWrite.push(...anywhere(project, name))
+  const profiles = realpathSync(account || userInfo().homedir)
+  const fixed = await projectRules(project, profiles, protectedNames, writableState)
+  denyWrite.push(...anywhere(home, '.git'), ...fixed.missing)
   const writable = Object.entries(writableState).flatMap(([folder, names]) =>
     names.map(name => name.includes('*') ? join(home, folder, name) : literal(join(home, folder, name))))
   // /dev/tty is the session's own terminal. No terminal can be opened by name.
   const tty = terminal ? [literal('/dev/tty')] : []
-  return {
+  const config = {
     filesystem: {
       denyRead: ['/', ...keychains],
       allowRead: [...[...system, project, home, executable].map(literal), ...tty],
@@ -85,11 +89,12 @@ export async function profile({ project, home, executable, guard, state, termina
     allowPty: false, allowAppleEvents: false, enableWeakerNetworkIsolation: false,
     enableWeakerNestedSandbox: false,
   }
+  return { config, fixed }
 }
 
 export function agentEnv(home) {
   return {
-    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    PATH: join(home, 'bin') + ':/usr/bin:/bin:/usr/sbin:/sbin',
     HOME: home, CFFIXED_USER_HOME: home, XDG_CONFIG_HOME: join(home, '.config'),
     XDG_CACHE_HOME: join(home, '.cache'), CODEX_HOME: join(home, '.codex'),
     CODEX_SQLITE_HOME: join(home, '.codex/sqlite'), CLAUDE_CONFIG_DIR: join(home, '.claude'), TMPDIR: join(home, 'tmp'),
@@ -104,11 +109,13 @@ const profileForm = /^\(version 1\)\n\(deny default \(with message "[^"]*"\)\)\n
 /**
  * Add the rules that srt has no setting for. Refuse any other profile form.
  * - Cloning a folder copies a .git or HEAD without a check on the names in it.
+ * - `fixed` places are closed, and their parent folders cannot be moved or replaced.
+ * - Each .claude folder is closed, but not the checkouts in its worktrees folder.
  * - A HEAD file or link makes a folder a repository. Nothing with that name can be
  *   created. An existing folder with that name stays writable.
  * - Terminal control is for one device. srt can only allow every terminal of the user.
  */
-export function extendProfile(wrapped, { project, home, terminal }) {
+export function extendProfile(wrapped, { project, home, terminal }, fixed) {
   const [before, rest, ...more] = wrapped.split(profileStart)
   const end = rest?.indexOf(profileEnd) ?? -1
   // srt writes a single quote inside a quoted argument as '"'"'.
@@ -120,11 +127,16 @@ export function extendProfile(wrapped, { project, home, terminal }) {
   if (/pseudo-tty|file-clone/.test(rules) || strings.some(text => /^"\^?\/dev\/(ttys|ptmx)/.test(text)) ||
       (terminal && !/^\/dev\/ttys[0-9]{3,4}$/.test(terminal)))
     throw new Error('Unexpected sandbox profile')
-  const heads = '(require-any ' + [project, home].map(folder => '(regex ' +
-    JSON.stringify('^' + folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/(.*/)?[hH][eE][aA][dD]$') + ')').join(' ') + ')'
+  const heads = '(require-any ' + [project, home].map(folder =>
+    '(regex ' + JSON.stringify(below(folder) + '[hH][eE][aA][dD]$') + ')').join(' ') + ')'
   const added = ['(deny file-clone (vnode-type DIRECTORY))',
+    '(deny file-write* file-write-create file-write-unlink (regex ' + JSON.stringify(claudeFolder(project)) + '))',
     '(deny file-write-create ' + heads + ')',
     '(deny file-write* (require-all ' + heads + ' (require-not (vnode-type DIRECTORY))))']
+  if (fixed.places.length) added.push(
+    '(deny file-write* file-write-create file-write-unlink ' + pathFilters(project, fixed.places, '(/.*)?') + ')')
+  if (fixed.pins.length) added.push(
+    '(deny file-write-create file-write-unlink ' + pathFilters(project, fixed.pins, '') + ')')
   if (terminal) added.push('(allow file-ioctl (literal "' + terminal + '"))')
   return before + profileStart + [profile, ...added].join('\n').replaceAll("'", `'"'"'`) + rest.slice(end)
 }
@@ -143,7 +155,8 @@ export async function prepare(paths, args, ask, filter, maskedLogin) {
     throw new Error('Unsupported sandbox environment')
   process.chdir(paths.project)
   process.env.CLAUDE_CODE_TMPDIR = join(paths.home, 'tmp')
-  const config = await profile(paths, filter)
+  const { config, fixed } = await profile(paths, filter)
+  installTools(paths.home)
   const env = agentEnv(paths.home)
   // An explicit, single TLS host is mandatory. The daemon does not yet
   // provision credentials. Only the synthetic proof supplies a login.
@@ -168,7 +181,10 @@ export async function prepare(paths, args, ask, filter, maskedLogin) {
     if (wrapped === command || !wrapped.includes('/usr/bin/sandbox-exec') ||
         (maskedLogin && wrapped.includes(process.env[maskedLogin.name])))
       throw new Error('Sandbox wrapper unavailable')
-    return extendProfile(wrapped, paths)
+    const extended = extendProfile(wrapped, paths, fixed)
+    // The profile is an argument, and macOS limits all arguments to 1 MiB.
+    if (Buffer.byteLength(extended) > 900000) throw new Refused('too-many-links')
+    return extended
   }
   try {
     await srt.initialize(config, ask, false)
@@ -191,7 +207,8 @@ export async function prepare(paths, args, ask, filter, maskedLogin) {
         const child = spawn('/bin/sh', ['-c', 'exec ' + check], {
           cwd: paths.project, env: agentEnv(paths.home), stdio: 'ignore', timeout: 5000, killSignal: 'SIGKILL',
         })
-        const [status] = await once(child, 'exit')
+        const [status, signal] = await once(child, 'exit')
+        if (signal) throw new Refused('sandbox-slow')
         if (status !== 0) throw new Error('Sandbox startup failed')
       },
       start: (stdio = 'pipe') => spawn('/bin/sh', ['-c', 'exec ' + wrapped], {

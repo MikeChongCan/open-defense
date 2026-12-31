@@ -19,7 +19,7 @@ async function sample() {
 sample()
 `
 const root = process.env.HOME
-const paths = { project: join(root, 'project'), home: join(root, 'home'),
+const paths = { project: join(root, 'project'), home: join(root, 'home'), account: root,
   executable: realpathSync(process.execPath), guard: realpathSync('.build') }
 const args = ['-e', script]
 

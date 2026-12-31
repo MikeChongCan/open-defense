@@ -49,6 +49,7 @@ function proof_client() {
   env -i PATH=/usr/bin:/bin HOME="$root" OD_STATE="$root/state" "$@"
 }
 env -i PATH=/usr/bin:/bin HOME="$root" OD_STATE="$root/state" \
+  ${OD_ACCOUNT_HOME:+OD_ACCOUNT_HOME="$OD_ACCOUNT_HOME"} \
   OD_CLAUDE="$claude" OD_CODEX="$codex" "$daemon" </dev/null &
 pid=$!
 for ((i=0; i<100; i++)); do

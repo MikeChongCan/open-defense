@@ -8,7 +8,7 @@ const root = process.env.HOME
 if (exe !== realpathSync('.build/keychain-proof') || flag !== '--probe' ||
     !['login', 'data-protection'].includes(store)) process.exit(12)
 const sandbox = await prepare({
-  project: join(root, 'project'), home: join(root, 'home'),
+  project: join(root, 'project'), home: join(root, 'home'), account: root,
   executable: exe, guard: realpathSync('.build'),
 }, [flag, store], async () => false, async () => ({ action: 'deny' }))
 try {

@@ -140,7 +140,8 @@ priv fn decide(mut c: Connection, line: str, now: u64) -> bool needs { std.sys.N
     c.sequence = q.seq
     if c.phase == .Live { c.deadline = now + 8000000000 }
     let refused = match q.kind {
-        "invalid-project" | "git-settings" | "protected-path" | "project-too-large" => true,
+        "invalid-project" | "git-settings" | "protected-path" | "project-too-large" |
+        "too-many-links" | "sandbox-slow" => true,
         _ => false,
     }
     if refused && c.phase == .Starting &&

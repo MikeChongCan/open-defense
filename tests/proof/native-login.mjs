@@ -44,7 +44,7 @@ function stop() {
 }
 try {
   process.env[name] = marker
-  const paths = { project: join(root, 'project'), home: join(root, 'home'),
+  const paths = { project: join(root, 'project'), home: join(root, 'home'), account: root,
     executable: realpathSync(binary), guard: realpathSync('.build') }
   sandbox = await prepare(paths, args, async target => local(target), async (request, info) => {
     const ok = local(info?.target) && info.scheme === 'https' && request.method === 'POST' &&

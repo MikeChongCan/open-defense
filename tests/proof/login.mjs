@@ -19,7 +19,7 @@ const agent = process.argv[2]
 const name = candidates.get(agent)
 assert.ok(name)
 const marker = 'OD-SYNTHETIC-' + randomBytes(24).toString('hex')
-const paths = { project, home: join(root, 'home'), guard: realpathSync('.build'),
+const paths = { project, home: join(root, 'home'), account: root, guard: realpathSync('.build'),
   executable: realpathSync(process.execPath) }
 copyFileSync(join(import.meta.dirname, 'login-client.mjs'), join(project, 'client.mjs'))
 
