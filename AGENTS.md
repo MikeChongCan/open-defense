@@ -163,10 +163,12 @@ A change that breaks one of these rules is a bug, even if all tests pass.
    signature of the app, and the user confirms with Touch ID or the password.
 3. **Deny reads first.** srt allows all reads by default. Deny `/`, then allow the project, the system
    toolchain and the agent's private home. Denying only the user's home leaves other volumes open.
-4. **Give each agent a private home.** It holds state and transcripts. Only the weaker login
+4. **Give each agent a private home for each project.** It holds state and transcripts. Only the weaker login
    stores a credential there. Never expose the user's login Keychain or writable agent settings.
-5. **Protect files that run later.** In the project, deny writes to `.git/hooks`, `.git/config`, and
-   hook, skill and MCP files. srt protects some of these, but not all.
+   The home is read-only except for the state names in `writableState`. Never add a settings, hook, skill,
+   plugin, MCP or instruction file to that list, and never open the whole home.
+5. **Protect files that run later.** In the project, deny writes to every `.git`, and to
+   hook, skill, instruction and MCP files. srt protects some of these, but not all. See the next section.
 6. **Give a clean environment.** Pass only named variables. Never pass the full host environment.
 7. **Never add our certificate to the system trust store.** Give it only to the contained session.
 8. **Do not store request bodies, secrets or tokens.** Redact before data reaches the database or a log.
@@ -178,6 +180,33 @@ A change that breaks one of these rules is a bug, even if all tests pass.
     Its findings never change policy.
 11. **State what is unknown.** If content or a process cannot be seen, record `unknown`. Never show it
     as safe.
+
+## Git and contained agents
+
+Git outside the sandbox runs programs that a repository's settings name. Do not list dangerous git files.
+A list always misses one. A contained agent cannot commit, and the user commits outside. Do not weaken
+this rule to make commits work.
+
+- Deny every `.git` and `HEAD` by name, at any depth, in the project and in the private home. A folder is
+  a repository for git only if it has one of these. A repository built in the home could be moved.
+- APFS ignores letter case and also folds some other letters. `.huſky` opens `.husky`. Seatbelt compares
+  bytes. `names.mjs` makes a rule for each spelling.
+- `git.mjs` finds the real folder and common folder of each repository, `core.hooksPath` and included settings
+  files. It runs `git config --list` from `/`, which only parses files. If it cannot read them, no agent starts.
+- `clonefile` on a folder copies a `.git` without a check on the names in it. srt has no setting for this.
+  `extendProfile` in `sandbox.mjs` adds a deny rule. A program that needs folder clones must copy files.
+- Other files that run later stay writable, for example package scripts, a Makefile, CI files, and a filter or
+  monitor program that the user's git settings name. The user must read the diff.
+
+## The private terminal
+
+The helper leads the session, and the private PTY is its controlling terminal. `allowPty` in srt opens every
+terminal of the user, so keep it off. `extendProfile` allows `file-ioctl` on the one device, and the agent can
+open `/dev/tty`. It cannot open any terminal by its device name, also not its own. A process that survives the session
+therefore cannot reach a later user of the same device number. `extendProfile` checks the exact form of the
+srt profile and refuses to start if it differs. Recheck it on each srt upgrade.
+
+A session leader cannot finish its exit while terminal output is unread. The daemon must never wait for it.
 
 ## Logins and the Keychain
 
@@ -202,7 +231,9 @@ Never inject over plaintext. Never put a credential in argv, a log or SQLite.
   weaker login in the Codex private home.
 - The fallback is a fresh, separate login in the agent's own private home.
   Label it **Weaker login** in the UI. The agent can read and send its own token.
-  Never import an existing profile.
+  Never import an existing profile. The helper copies only the login file between the project homes of
+  one agent. A project can therefore replace the login for the others. Two sessions that refresh a login at the
+  same time can invalidate one of the copies.
 
 Only the loopback proof currently supplies a masked value. It generates fake
 data. The signed credential store and acceptance by the two CLIs are unverified.

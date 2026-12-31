@@ -59,7 +59,10 @@ The app must show these limits to the user. It must not hide them.
 - **AI review can be wrong or tricked.** The reviewer reads hostile text. Its result is advice.
 - **AI review also shares data.** A cloud reviewer receives the transcript. It is off by default, secrets
   are removed first, and the user sees what will be sent.
-- **Code can attack later.** An agent can write a script that you run outside the sandbox.
+- **Code can attack later.** An agent can write a script that you run outside the sandbox. Package scripts, a
+  Makefile and CI files stay writable. Read the diff before you run or commit it.
+- **A contained agent cannot commit.** Git runs programs that a repository's settings name. A list of dangerous
+  git files would always miss one, so every `.git` in the project is read-only. The user commits outside.
 
 ## Why build it
 
