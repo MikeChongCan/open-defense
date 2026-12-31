@@ -1,0 +1,6 @@
+{
+  "Command": [["v", "u64"], ["op", "str"], ["agent", "str"], ["mode", "str"], ["project", "str"], ["ticket", "str"]],
+  "Reply": [["v", "u64"], ["status", "str"], ["agent", "str"], ["mode", "str"], ["ticket", "str"], ["code", "u64"]],
+  "Question": [["v", "u64"], ["seq", "u64"], ["kind", "str"], ["host", "str"], ["port", "u64"], ["code", "u64"]],
+  "Answer": [["v", "u64"], ["seq", "u64"], ["decision", "str"]]
+}

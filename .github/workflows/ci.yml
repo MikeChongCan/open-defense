@@ -34,3 +34,12 @@ jobs:
           mkdir -p .build
           blood build od_cli.main --frozen -o .build/open-defense
           blood build od_desktop.main --frozen -o .build/open-defense-desktop
+      - name: Build the pinned helper and check the wire schema
+        run: |
+          source/srt-host/build.sh
+          .build/srt-host/node source/packages/protocol/generate.mjs --check
+      - name: Test srt-host on macOS
+        run: |
+          .build/srt-host/node --test tests/host/*.test.mjs
+          tests/proof/run stream short
+          tests/proof/run stream ws

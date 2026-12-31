@@ -1,0 +1,36 @@
+namespace od_protocol
+
+test "wire frames have safe defaults" {
+    let command = Command {}
+    let reply = Reply {}
+    let question = Question {}
+    let answer = Answer {}
+    assert command.v == 1
+    assert command.op == ""
+    assert command.agent == ""
+    assert command.mode == ""
+    assert command.project == ""
+    assert command.ticket == ""
+    assert reply.v == 1
+    assert reply.status == ""
+    assert reply.agent == ""
+    assert reply.mode == ""
+    assert reply.ticket == ""
+    assert reply.code == 0
+    assert question.v == 1
+    assert question.seq == 0
+    assert question.kind == ""
+    assert question.host == ""
+    assert question.port == 0
+    assert question.code == 0
+    assert answer.v == 1
+    assert answer.seq == 0
+    assert answer.decision == ""
+}
+
+test "question and answer encode in schema order" {
+    let question = Question { v: 1, seq: 7, kind: "request", host: "example.test", port: 443, code: 0 }
+    let answer = Answer { v: 1, seq: 7, decision: "deny" }
+    assert std.json.encode(question) == "{\"v\":1,\"seq\":7,\"kind\":\"request\",\"host\":\"example.test\",\"port\":443,\"code\":0}"
+    assert std.json.encode(answer) == "{\"v\":1,\"seq\":7,\"decision\":\"deny\"}"
+}

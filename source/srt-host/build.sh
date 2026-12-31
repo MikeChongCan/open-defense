@@ -21,7 +21,15 @@ shasum -a 256 -c "$src/node.sha256"
 tar -xzf "$archive" --strip-components=1 "node-v$version-darwin-arm64/bin/node" \
   "node-v$version-darwin-arm64/lib/node_modules/npm" "node-v$version-darwin-arm64/LICENSE"
 [[ $(bin/node --version) == "v$version" ]]
-cp bin/node LICENSE "$bundle"
+# Replacing the contents of a running signed Mach-O can invalidate its cached
+# signature on macOS. Install a new inode and leave existing sessions alone.
+if ! cmp -s bin/node "$bundle/node"; then
+  stage=$(mktemp "$bundle/.node.XXXXXXXX")
+  cp bin/node "$stage"
+  chmod 755 "$stage"
+  mv -f "$stage" "$bundle/node"
+fi
+cp LICENSE "$bundle"
 function bundled_npm() {
   env -i PATH=/usr/bin:/bin HOME="$cache" "$cache/bin/node" \
     "$cache/lib/node_modules/npm/bin/npm-cli.js" --ignore-scripts --no-audit --no-fund "$@"
@@ -32,5 +40,5 @@ if [[ ${1:-} == --lock ]]; then
   exit
 fi
 cd "$bundle"
-cp "$src/package.json" "$src/package-lock.json" "$src"/*.mjs .
+cp "$src/package.json" "$src/package-lock.json" "$src"/*.mjs "$src"/*.ts .
 bundled_npm ci

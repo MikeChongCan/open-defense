@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { realpathSync, statSync } from 'node:fs'
 import { join, relative, isAbsolute } from 'node:path'
 import { generateCa, SandboxManager as srt } from '@anthropic-ai/sandbox-runtime'
@@ -18,7 +19,7 @@ const inside = (base, child) => {
   return rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)
 }
 
-export function profile({ project, home, executable, guard }, filterRequest) {
+export function profile({ project, home, executable, guard, state }, filterRequest) {
   for (const path of [project, home, executable, guard]) {
     if (!isAbsolute(path) || path === '/' || realpathSync(path) !== path || /[\0-\x1f*?[\]]/.test(path))
       throw new Error('Use separate, canonical paths without control or glob characters')
@@ -26,7 +27,8 @@ export function profile({ project, home, executable, guard }, filterRequest) {
   if (!statSync(project).isDirectory() || !statSync(home).isDirectory() ||
       !statSync(executable).isFile() || inside(project, home) || inside(home, project) ||
       inside(project, guard) || inside(home, guard) || inside(guard, project) ||
-      inside(project, executable) || inside(home, executable))
+      inside(project, executable) || inside(home, executable) ||
+      (state && (inside(project, state) || inside(state, project))))
     throw new Error('Project, private home, executable and guard must be separate')
   // Pinned srt accepts the in-memory PEM pair directly. Its default generator
   // persists a key. Do not pass this object through the file config parser.
@@ -91,6 +93,16 @@ export async function prepare(paths, args, ask, filter) {
     if (!wrapped.includes('/usr/bin/sandbox-exec') || wrapped === command)
       throw new Error('Sandbox wrapper unavailable')
     return {
+      async check() {
+        const check = await srt.wrapWithSandbox('exec /usr/bin/true', '/bin/sh', undefined,
+          undefined, { commandId: 'preflight', commandText: 'preflight' })
+        if (!check.includes('/usr/bin/sandbox-exec')) throw new Error('No sandbox')
+        const child = spawn('/bin/sh', ['-c', 'exec ' + check], {
+          cwd: paths.project, env: agentEnv(paths.home), stdio: 'ignore', timeout: 5000, killSignal: 'SIGKILL',
+        })
+        const [status] = await once(child, 'exit')
+        if (status !== 0) throw new Error('Sandbox startup failed')
+      },
       start: (stdio = 'pipe') => spawn('/bin/sh', ['-c', 'exec ' + wrapped], {
         cwd: paths.project, env: agentEnv(paths.home), stdio,
       }),
