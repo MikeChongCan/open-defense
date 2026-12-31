@@ -11,6 +11,10 @@ Do not use this build to protect real data.
 Work on the next part in [ROADMAP.md](ROADMAP.md) that is not done. Update its status in the same change. Never
 mark a check as passed if you did not run it. Write what you measured.
 
+A code file has at most 350 lines. Split a longer file by responsibility.
+This rule includes tests, shell scripts and workflows. It excludes `.agents/`,
+lockfiles, generated files and Markdown. Run `scripts/check-file-size` before a commit.
+
 ## Commands
 
 Before you write Blood code, read the skill in `.agents/skills/blood/` (`.claude/skills/blood` links to it).
