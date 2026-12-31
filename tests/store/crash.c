@@ -1,6 +1,7 @@
 // Stop the real store code with SIGKILL during its first start.
 #include <signal.h>
 #include <sqlite3.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -20,11 +21,18 @@ static int crash_exec(sqlite3 *db, const char *sql, int (*row)(void *, int, char
                          "INSERT INTO filler VALUES(randomblob(200000));", NULL, NULL, NULL);
         sqlite3_db_cacheflush(db);
     }
-    if (schema && strcmp(stage, "none") != 0) kill(getpid(), SIGKILL);
+    if (schema && strcmp(stage, "complete") != 0) kill(getpid(), SIGKILL);
     return result;
 }
 
+static int crash_rename(int from, const char *old, int to, const char *name, unsigned flags)
+{
+    if (strcmp(stage, "complete") == 0) kill(getpid(), SIGKILL);
+    return renameatx_np(from, old, to, name, flags);
+}
+
 #define sqlite3_exec crash_exec
+#define renameatx_np crash_rename
 #include "../../source/packages/store/store.c"
 
 int main(int argc, char **argv)

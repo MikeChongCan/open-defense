@@ -4,6 +4,8 @@ namespace od_store
 pub extern service Store {
     /// Open a database in the daemon's private state folder. The path must be absolute.
     fn open(path: [u8]) -> bool = "od_store_open"
+    /// True if the last open refused an existing database.
+    fn invalid() -> bool = "od_store_invalid"
     fn close() = "od_store_close"
     /// Agent 1 is Claude Code. Agent 2 is Codex. Mode 0 is offline and mode 1 is provider-only.
     fn policy(agent: i32) -> i32 = "od_store_policy"

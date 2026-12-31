@@ -37,28 +37,48 @@ class FirstStart(unittest.TestCase):
         before = {path.name: path.read_bytes() for path in self.state.glob("state.sqlite3*")}
         result = subprocess.run([DAEMON], env=environment(self.root), capture_output=True, timeout=5)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(b"database", result.stderr)
+        self.assertIn(b"The policy in it is unknown", result.stderr)
         self.assertEqual({path.name: path.read_bytes() for path in self.state.glob("state.sqlite3*")}, before)
 
     def test_killed_first_start_recovers(self):
         program = self.root / "crash"
         subprocess.run(["/usr/bin/clang", "-Wall", "-Wextra", "-Werror", str(SOURCE), "-lsqlite3",
                         "-o", str(program)], check=True, timeout=30)
-        for stage in ["before", "written", "spilled"]:
+        for stage in ["before", "written", "spilled", "complete"]:
             with self.subTest(stage):
                 for path in self.state.iterdir():
                     path.unlink()
                 result = subprocess.run([program, stage, self.db], timeout=10)
                 self.assertEqual(result.returncode, -signal.SIGKILL)
-                self.assertTrue(self.db.exists())
+                # The real name must not exist before the policy is complete.
+                self.assertFalse(self.db.exists())
+                stage_file = self.state / "state.sqlite3.new"
+                self.assertTrue(stage_file.exists())
                 if stage == "spilled":
-                    self.assertGreater(self.db.stat().st_size, 4096)
-                    self.assertTrue(self.journal.exists())
+                    self.assertGreater(stage_file.stat().st_size, 4096)
+                    self.assertTrue((self.state / "state.sqlite3.new-journal").exists())
                 self.starts()
+                self.assertFalse(stage_file.exists())
 
-    def test_empty_file_recovers(self):
-        self.private(self.db, b"")
+    def test_truncated_database_does_not_reset_the_policy(self):
         self.starts()
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE policy SET mode=0")
+        db.close()
+        with open(self.db, "r+b") as file:
+            file.truncate(0)
+        self.refuses()
+
+    def test_leftover_of_a_first_start_cannot_replace_the_policy(self):
+        self.starts()
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE policy SET mode=0 WHERE agent=2")
+        db.close()
+        self.private(self.state / "state.sqlite3.new", b"")
+        with daemon(self.root):
+            self.assertEqual(command(self.root, "status")["status"], "online")
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT mode FROM policy ORDER BY agent").fetchall(), [(1,), (0,)])
 
     def test_data_without_a_version_is_refused_and_kept(self):
         for statement in ["CREATE TABLE kept(value)", "PRAGMA application_id=7",

@@ -73,10 +73,15 @@ priv fn serve(listener: i32, mut poll: std.sys.Poller) -> bool
 }
 
 priv fn run(dir: str) -> bool needs { std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Poll,
-        std.sys.Clock, std.sys.Random, Darwin, od_store.Store } fails { std.sys.IoError } {
+        std.sys.Clock, std.sys.Random, std.sys.Stdio, Darwin, od_store.Store } fails { std.sys.IoError } {
     if !Darwin.setup(dir) { return false }
     defer Darwin.cleanup()
-    if !od_store.Store.open(std.path.join(dir, "state.sqlite3")) { return false }
+    if !od_store.Store.open(std.path.join(dir, "state.sqlite3")) {
+        if od_store.Store.invalid() {
+            std.sys.Stdio.eprintln("The database is empty, damaged, in use or from another version. The policy in it is unknown, so nothing was changed. Restore state.sqlite3, or move it away to start with the default policy.")
+        }
+        return false
+    }
     defer od_store.Store.close()
     let socket = std.sys.Unix.listen_with_mode(std.path.join(dir, "control.sock"), 32, 384)?
     let listener = std.os.into_raw(move socket)
