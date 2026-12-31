@@ -12,7 +12,7 @@ Mark a part as done only when each check in "Done when" passes on a real Mac.
 
 | # | Part | Needs | Status |
 |---|---|---|---|
-| 0 | Workspace, CLI, desktop hello world and CI | - | Both clients build locally. Public CI is enabled. Window needs QA Mac. |
+| 0 | Workspace, CLI, desktop hello world and CI | - | Clean local build and hosted macos-15 checks passed on core. Window needs QA Mac. |
 | 1 | Proof that the design works | 0 | [In progress](tests/proof/RESULTS.md). HTTPS 1,800/1,800 in order, max 49.31 ms. Three fake login variables passed the loopback test. Blood load running. WebSocket refused. DNS coverage unknown. Sign-in needs owner. VoiceOver needs QA Mac. |
 | 2 | Sandbox helper (`srt-host`) | 1 | Bundled runtime, in-memory CA, /dev/fd, timeouts and process-group cleanup on normal exit and abrupt loss tested. Detached descendants unverified. |
 | 3 | Daemon | 2 | Local socket, restart, fixed SQLite metadata and one-use approval tests passed. Login-job artifact only. Signed acceptance and Touch ID need QA Mac. |
