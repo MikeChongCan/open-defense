@@ -61,8 +61,9 @@ int32_t od_spawn(const uint8_t *root, size_t root_n, const uint8_t *cwd, size_t 
     char state[PATH_MAX], project[PATH_MAX], executable[PATH_MAX], path[PATH_MAX], real[PATH_MAX];
     uint32_t size = sizeof(path);
     if ((agent != 1 && agent != 2) || !absolute(root, root_n, state) ||
-        !absolute(cwd, cwd_n, project) || !absolute(bin, bin_n, executable) ||
-        access(executable, X_OK) || _NSGetExecutablePath(path, &size) || !realpath(path, real)) return -1;
+        _NSGetExecutablePath(path, &size) || !realpath(path, real)) return -1;
+    if (!absolute(cwd, cwd_n, project)) return -4;
+    if (!absolute(bin, bin_n, executable) || access(executable, X_OK)) return -2;
     char *guard = dirname(real);
     if (!guard || strlen(guard) > PATH_MAX - 32 || strlen(state) > PATH_MAX - 32) return -1;
     char node[PATH_MAX], helper[PATH_MAX], home[PATH_MAX], tmp[PATH_MAX], proxy[PATH_MAX];
@@ -71,8 +72,8 @@ int32_t od_spawn(const uint8_t *root, size_t root_n, const uint8_t *cwd, size_t 
     snprintf(home, sizeof(home), "%s/%s", state, agent == 1 ? "claude" : "codex");
     snprintf(tmp, sizeof(tmp), "%s/tmp", home);
     snprintf(proxy, sizeof(proxy), "%s/proxy", state);
-    if (access(node, X_OK) || access(helper, R_OK) || !od_private_dir(home) ||
-        !od_private_dir(tmp) || !od_private_dir(proxy)) return -1;
+    if (access(node, X_OK) || access(helper, R_OK)) return -3;
+    if (!od_private_dir(home) || !od_private_dir(tmp) || !od_private_dir(proxy)) return -5;
 
     char host_home[PATH_MAX + 8], host_tmp[PATH_MAX + 8];
     snprintf(host_home, sizeof(host_home), "HOME=%s", state);

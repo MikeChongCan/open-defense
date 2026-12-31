@@ -38,8 +38,8 @@ def command(root, op, agent="", mode="", project="", ticket="", **extra):
 
 
 @contextmanager
-def daemon(root, executable=None):
-    with Popen([DAEMON], env=environment(root, executable), cwd=root,
+def daemon(root, executable=None, program=DAEMON):
+    with Popen([program], env=environment(root, executable), cwd=root,
                stdin=DEVNULL, stdout=PIPE, stderr=PIPE) as process:
         try:
             for _ in range(200):

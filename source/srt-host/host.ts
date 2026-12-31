@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { Socket } from 'node:net'
 import { Control } from './control.ts'
-import { prepare } from './sandbox.mjs'
+import { InvalidProject, prepare } from './sandbox.mjs'
 
 // The daemon makes the helper the leader of a new group. On control loss
 // stop the whole group, even if a child is blocked or ignoring signals.
@@ -17,6 +17,7 @@ const [project, home, executable, guard, state] = process.argv.slice(2)
 const timer = setInterval(async () => { if (!await daemon.ask('ping')) stop() }, 2000)
 
 let code = 125
+let outcome = 'exit'
 try {
   const sandbox = await prepare({ project, home, executable, guard, state }, [],
     async ({ host, port }) => daemon.ask('connect', host, port),
@@ -40,12 +41,13 @@ try {
   } finally {
     await sandbox.close()
   }
-} catch {
+} catch (error) {
+  if (error instanceof InvalidProject) outcome = 'invalid-project'
   // Errors from srt may contain a URL, an environment value or a command.
   // Send a fixed diagnostic only. Never run the unwrapped command.
   code = 125
 }
 clearInterval(timer)
-await daemon.ask('exit', '', 0, code)
+await daemon.ask(outcome, '', 0, code)
 daemon.close(true)
 process.exit(code)

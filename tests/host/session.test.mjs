@@ -14,7 +14,10 @@ async function session(t, action) {
   const guard = realpathSync('.build')
   const file = join(root, 'synthetic-agent')
   for (const dir of [home, project, join(home, 'tmp'), join(root, 'proxy')]) mkdirSync(dir)
-  writeFileSync(file, '#!/bin/sh\nprintf "started %s\\\\n" "$$"\n/bin/sleep 60 &\necho "child $!"\nwait\n')
+  const work = action === 'request-timeout'
+    ? '/usr/bin/curl -q --silent --fail --max-time 8 https://denied.invalid/\necho unexpected-return\n'
+    : '/bin/sleep 60 &\necho "child $!"\nwait\n'
+  writeFileSync(file, '#!/bin/sh\necho "started $$"\n' + work)
   chmodSync(file, 0o700)
   const host = spawn(process.execPath, [join(guard, 'srt-host/host.ts'), project, home, file,
     guard, home], {
@@ -32,11 +35,16 @@ async function session(t, action) {
     await closed
     rmSync(root, { recursive: true, force: true })
   })
+  let unanswered = 0
   const frames = createInterface({ input: control })
   frames.on('line', line => {
     const { v, seq, kind } = JSON.parse(line)
     assert.equal(v, 1)
     if (kind === 'ready' && action === 'timeout') return
+    if (kind === 'connect' && action === 'request-timeout') {
+      unanswered++
+      return
+    }
     control.write(JSON.stringify({ v, seq, decision: 'allow' }) + '\n')
   })
   if (action === 'disconnect') {
@@ -47,10 +55,15 @@ async function session(t, action) {
   const [, signal] = await closed
   assert.equal(signal, 'SIGKILL')
   if (action === 'timeout') assert.equal(output, '')
+  if (action === 'request-timeout') {
+    assert.equal(unanswered, 1)
+    assert.match(output, /^started \d+/)
+    assert.ok(!output.includes('unexpected-return'))
+  }
   for (let i = 0; i < 30; i++) {
     try { process.kill(-host.pid, 0) } catch (error) {
-      assert.equal(error.code, 'ESRCH')
-      return
+      if (error.code === 'ESRCH') return
+      assert.equal(error.code, 'EPERM')
     }
     await wait(50)
   }
@@ -58,3 +71,5 @@ async function session(t, action) {
 }
 test('no agent starts without a ready decision', { timeout: 15000 }, t => session(t, 'timeout'))
 test('daemon EOF stops a running agent and its child', { timeout: 15000 }, t => session(t, 'disconnect'))
+test('a lost network decision stops the running agent despite heartbeats',
+  { timeout: 15000 }, t => session(t, 'request-timeout'))

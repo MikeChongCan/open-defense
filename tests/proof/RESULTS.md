@@ -53,3 +53,21 @@ No system proxy or trust store changes. No active user profile or sign-in.
 Reproduce the proxy checks after `source/srt-host/build.sh` with
 `tests/proof/run stream short`, `tests/proof/run stream ws` and
 `tests/proof/run stream full`. The last command takes 30 minutes.
+
+The 30-minute loopback HTTPS run started at 13:21:45 UTC and ended at
+13:51:46 UTC. All 1,800 numbered records arrived in order. The largest delay
+from the fixed schedule was 49.31 ms, below the 2,000 ms limit. The filter
+matched the synthetic payload and fake account and the origin received the
+payload. There was one connection callback and one request callback.
+
+For the follow-up DNS control on the same Mac, run the same fixed
+`example.com` lookup five times outside srt and five times inside. Compare successes
+and callback counts. A missing proxy event is a coverage gap even if the resolver fails.
+
+All five outside lookups resolved. None of the five inside lookups resolved.
+The proxy observed 0 of 5 attempts. No packet capture was used. This result covers
+the test resolver on this Mac only. Keep DNS coverage unknown.
+
+The protected-directory regression initially started the stand-in when the
+synthetic project itself was named `.codex`. The revised policy refused all five
+settings, Git hook and key folder cases. The normal project still passed.

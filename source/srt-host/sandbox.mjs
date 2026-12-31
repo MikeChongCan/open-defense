@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { realpathSync, statSync } from 'node:fs'
+import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { join, relative, isAbsolute } from 'node:path'
 import { generateCa, SandboxManager as srt } from '@anthropic-ai/sandbox-runtime'
 
@@ -10,26 +10,32 @@ const system = [
   '/dev/random', '/dev/fd', '/private/etc/hosts', '/private/etc/ssl',
   '/private/etc/services', '/private/etc/resolv.conf', '/private/etc/protocols', '/private/var/select/sh',
 ]
+// A deny inside a project cannot protect an ancestor selected as the project.
+const privateFolders = new Set(['.claude', '.agents', '.codex', '.git', '.ssh', 'keychains'])
 const protectedNames = ['.git/hooks', '.git/config', '.claude', '.agents', '.codex',
   '.mcp.json', '.claude.json', 'AGENTS.md', 'CLAUDE.md']
 const literal = path => ({ path, literal: true })
 const quote = text => "'" + text.replaceAll("'", "'\\''") + "'"
 const inside = (base, child) => {
-  const rel = relative(base, child)
+  const rel = relative(base.normalize('NFD').toLowerCase(), child.normalize('NFD').toLowerCase())
   return rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)
 }
+
+export class InvalidProject extends Error {}
 
 export function profile({ project, home, executable, guard, state }, filterRequest) {
   for (const path of [project, home, executable, guard]) {
     if (!isAbsolute(path) || path === '/' || realpathSync(path) !== path || /[\0-\x1f*?[\]]/.test(path))
-      throw new Error('Use separate, canonical paths without control or glob characters')
+      throw new InvalidProject('Use separate, canonical paths without control or glob characters')
   }
+  if (project.split('/').some(part => privateFolders.has(part.toLowerCase())))
+    throw new InvalidProject('An agent settings or key folder cannot be a project')
   if (!statSync(project).isDirectory() || !statSync(home).isDirectory() ||
       !statSync(executable).isFile() || inside(project, home) || inside(home, project) ||
       inside(project, guard) || inside(home, guard) || inside(guard, project) ||
       inside(project, executable) || inside(home, executable) ||
       (state && (inside(project, state) || inside(state, project))))
-    throw new Error('Project, private home, executable and guard must be separate')
+    throw new InvalidProject('Project, private home, executable and guard must be separate')
   // Pinned srt accepts the in-memory PEM pair directly. Its default generator
   // persists a key. Do not pass this object through the file config parser.
   const { certPem, keyPem } = generateCa()
@@ -87,14 +93,20 @@ export async function prepare(paths, args, ask, filter) {
     if (!srt.isSandboxingEnabled() || !await srt.waitForNetworkInitialization() ||
         !srt.getProxyPort() || !ca || ca.keyPath || ca.ephemeral || !ca.trustBundlePath)
       throw new Error('Sandbox or session certificate unavailable')
-    const command = numericProxy + 'exec ' + [paths.executable, ...args].map(quote).join(' ')
+    // The helper file is public test data. It must be readable here and
+    // inaccessible in both the preflight and the actual agent invocation.
+    const marker = join(paths.guard, 'srt-host', 'host.ts')
+    accessSync(marker, constants.R_OK)
+    const gate = 'if ( : < ' + quote(marker) + ' ) 2>/dev/null; then exit 125; fi\n' +
+      '[ -n "$HTTPS_PROXY" ] && [ -n "$NODE_EXTRA_CA_CERTS" ] || exit 125\n'
+    const command = gate + numericProxy + 'exec ' + [paths.executable, ...args].map(quote).join(' ')
     const wrapped = await srt.wrapWithSandbox(command, '/bin/sh', undefined, undefined,
       { commandId: 'agent', commandText: 'agent' })
     if (!wrapped.includes('/usr/bin/sandbox-exec') || wrapped === command)
       throw new Error('Sandbox wrapper unavailable')
     return {
       async check() {
-        const check = await srt.wrapWithSandbox('exec /usr/bin/true', '/bin/sh', undefined,
+        const check = await srt.wrapWithSandbox(gate + 'exec /usr/bin/true', '/bin/sh', undefined,
           undefined, { commandId: 'preflight', commandText: 'preflight' })
         if (!check.includes('/usr/bin/sandbox-exec')) throw new Error('No sandbox')
         const child = spawn('/bin/sh', ['-c', 'exec ' + check], {

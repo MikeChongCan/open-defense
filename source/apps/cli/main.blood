@@ -33,7 +33,10 @@ priv fn execute(cmd: od_protocol.Command) -> u8
             return failure("Session stopped. The daemon or sandbox failed.")
         },
         "missing-agent" => return failure("Agent executable unavailable. No agent started."),
-        "sandbox-unavailable" => return failure("Sandbox startup failed. Check the helper and agent executable. No uncontained retry."),
+        "missing-helper" => return failure("Sandbox startup failed. The bundled helper or Node executable is missing."),
+        "invalid-project" => return failure("Sandbox startup failed. Choose a separate project outside the guard and private settings."),
+        "private-home" => return failure("Sandbox startup failed. A private home or temporary folder is unavailable."),
+        "sandbox-unavailable" => return failure("Sandbox startup failed. Check srt and the session certificate. No agent retry."),
         _ => return failure("Request refused or daemon disconnected."),
     }
     0

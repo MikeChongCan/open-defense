@@ -198,6 +198,10 @@ srt or macOS update.
   test must cover both. A missing entitlement is an unknown result. Use a dedicated,
   entitled QA build and an isolated Mac account before trusting real agent logins.
   A missing DNS event is also unknown. Never infer OS denial from a failed lookup.
+- Validate the canonical project before launch. A deny below the project cannot protect
+  a settings directory chosen as the project itself. Reject protected path components.
+  Verify that a public helper file is readable outside and cannot be opened under srt.
+  Check this in the preflight and again immediately before executing the agent.
 
 ## Where agents keep their files
 

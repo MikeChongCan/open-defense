@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import shutil
 import signal
 import socket
 import sqlite3
@@ -8,7 +9,7 @@ from tempfile import TemporaryDirectory
 import time
 import unittest
 
-from support import CLI, command, daemon, environment
+from support import CLI, DAEMON, command, daemon, environment
 
 
 PROTECTED = [
@@ -100,6 +101,32 @@ class Containment(unittest.TestCase):
         self.assertIn(b"Uncontained.", result.stderr)
         self.assertEqual(result.returncode, 0)
         self.assertEqual((self.project / "marker").read_text(), "ran\n")
+
+    def test_settings_cannot_be_selected_as_a_project(self):
+        self.program("echo ran > marker")
+        with daemon(self.root, self.agent):
+            for name in [".codex", ".agents/skills", ".claude", ".git/hooks", ".ssh"]:
+                private = self.root / name
+                private.mkdir(parents=True)
+                result = self.cli("run", "codex", cwd=private)
+                self.assertEqual(result.returncode, 125, name)
+                self.assertIn(b"private settings", result.stderr)
+                self.assertFalse((private / "marker").exists())
+
+    def test_missing_agent_or_helper_never_runs_the_program(self):
+        with daemon(self.root, self.agent):
+            result = self.cli("run", "claude")
+            self.assertEqual(result.returncode, 125)
+            self.assertIn(b"Agent executable unavailable", result.stderr)
+        self.program("echo ran > marker")
+        isolated = self.root / "incomplete"
+        isolated.mkdir()
+        program = shutil.copy2(DAEMON, isolated)
+        with daemon(self.root, self.agent, program=program):
+            result = self.cli("run", "claude")
+            self.assertEqual(result.returncode, 125)
+            self.assertIn(b"bundled helper", result.stderr)
+            self.assertFalse((self.project / "marker").exists())
 
     def test_decisions_persist_without_payloads_and_survive_restart(self):
         self.program("exec /usr/bin/curl -q --silent --fail --max-time 4 --data '"
