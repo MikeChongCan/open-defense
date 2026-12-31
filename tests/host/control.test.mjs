@@ -57,3 +57,42 @@ test('malformed, duplicate-field, unsolicited and truncated answers fail closed'
     assert.equal(losses(), 1)
   }
 })
+
+test('a burst waits for decisions, and heartbeats do not wait for the burst', async () => {
+  const { control, writes, reply, losses } = pair()
+  const hosts = Array.from({ length: 200 }, (_, i) => 'host-' + i + '.test')
+  const burst = hosts.map(host => control.ask('connect', host, 443))
+  assert.equal(writes.length, 16)
+  const beat = control.ask('ping')
+  assert.equal(writes.at(-1).kind, 'ping')
+  // Allow only one host. Each answer must reach its own request.
+  for (let i = 0; i < writes.length; i++) {
+    assert.equal(writes[i].seq, i + 1)
+    reply(answer(writes[i].seq, writes[i].host === 'host-150.test' || writes[i].kind === 'ping' ? 'allow' : 'deny'))
+    assert.ok(writes.length - i - 1 <= 17)
+  }
+  assert.equal(await beat, true)
+  assert.deepEqual(await Promise.all(burst), hosts.map(host => host === 'host-150.test'))
+  assert.equal(writes.length, 201)
+  assert.equal(losses(), 0)
+})
+
+test('requests above the limit are denied without a question, and the session continues', async () => {
+  const { control, writes, reply, losses } = pair()
+  const burst = Array.from({ length: 1100 }, () => control.ask('https', 'example.test', 443))
+  assert.deepEqual(await Promise.all(burst.slice(16 + 1024)), Array(60).fill(false))
+  assert.equal(losses(), 0)
+  for (let i = 0; i < writes.length; i++) reply(answer(writes[i].seq, 'allow'))
+  assert.deepEqual(await Promise.all(burst.slice(0, 1040)), Array(1040).fill(true))
+  assert.equal(writes.length, 1040)
+  assert.equal(losses(), 0)
+})
+
+test('losing the daemon denies requests that still wait for a turn', async () => {
+  const { control, writes, socket, losses } = pair()
+  const burst = Array.from({ length: 100 }, () => control.ask('http', 'example.test', 80))
+  socket.emit('end')
+  assert.deepEqual(await Promise.all(burst), Array(100).fill(false))
+  assert.equal(writes.length, 16)
+  assert.equal(losses(), 1)
+})
