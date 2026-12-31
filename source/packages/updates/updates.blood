@@ -7,7 +7,8 @@ pub extern service Lease {
 }
 
 pub extern service Updater {
-    fn init(dir: [u8], version: [u8]) -> bool = "od_update_init"
-    /// 0 idle, 1 waiting, 2 preparing, 3 cancelled, 4 relaunching. Call only on the main thread.
-    fn step(cancel: bool) -> i32 = "od_update_step"
+    fn init(dir: [u8], menu: bool) -> bool = "od_update_init"
+    fn busy() -> bool = "od_update_busy"
+    /// 0 idle, 2 preparing, 3 cancelled, 4 relaunching. Call only on the main thread.
+    fn step() -> i32 = "od_update_step"
 }

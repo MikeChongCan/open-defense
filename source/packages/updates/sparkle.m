@@ -4,21 +4,55 @@
 #include "bridge.h"
 
 typedef void (^Choice)(SPUUserUpdateChoice);
-enum { Idle, Waiting, Preparing, Aborted, Relaunching };
+enum { Idle = 0, Preparing = 2, Aborted = 3, Relaunching = 4 };
 
-// Both scheduled and manual checks use this driver. Automatic downloads are
-// disabled. Hold the first Install reply, before Sparkle can stage an install
-// on quit. A relaunch-only delegate would be too late.
 @interface ODDriver : SPUStandardUserDriver <SPUUpdaterDelegate, NSMenuItemValidation>
 @property(nonatomic, strong) SPUUpdater *updater;
-@property(nonatomic, copy) Choice pending;
-@property(nonatomic, copy) NSString *version;
 @property(nonatomic) int32_t phase;
 @end
 
 static ODDriver *driver;
-static bool (*reserveUpdate)(const char *);
+static int32_t (*stageUpdate)(void);
+static pid_t (*liveInstaller)(void);
 static void (*cancelUpdate)(void);
+
+// This delegate callback is synchronous. Pump the native modal loop while
+// existing sessions finish. Never block on a socket or return without a guard.
+// Sparkle offers no cancellation reply at this boundary. An explicit quit here
+// exits before it can submit an installer, leaving running sessions to drain.
+static void waitForSessions(void) {
+    for (;;) {
+        int32_t result = stageUpdate();
+        if (result == 1) return;
+        NSAlert *alert = [NSAlert new];
+        if (result < 0) {
+            alert.messageText = @"Open Defense cannot prepare the update";
+            alert.informativeText = @"Wait for any other installer to finish. Check the installation and the permissions of the private state folder.";
+            [alert addButtonWithTitle:@"Retry"];
+        } else {
+            alert.messageText = @"Waiting for sessions to finish";
+            alert.informativeText = @"Finish all sessions and stop any separately started daemon. The update will continue automatically.";
+        }
+        NSButton *quit = [alert addButtonWithTitle:@"Quit Without Updating"];
+        quit.keyEquivalent = @"";
+        NSTimer *timer = nil;
+        if (result == 0) {
+            timer = [NSTimer timerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *tick) {
+                if (NSApp.modalWindow == alert.window && stageUpdate() != 0) {
+                    [tick invalidate];
+                    [NSApp stopModalWithCode:NSModalResponseOK];
+                }
+            }];
+            [NSRunLoop.mainRunLoop addTimer:timer forMode:NSModalPanelRunLoopMode];
+        }
+        NSModalResponse response = [alert runModal];
+        [timer invalidate];
+        [alert.window orderOut:nil];
+        if (response == (result < 0 ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn)) {
+            exit(EXIT_SUCCESS);
+        }
+    }
+}
 
 @implementation ODDriver
 - (void)check:(id)sender {
@@ -29,46 +63,49 @@ static void (*cancelUpdate)(void);
     return self.phase == Idle && self.updater.canCheckForUpdates;
 }
 
-- (void)showUpdateFoundWithAppcastItem:(SUAppcastItem *)item
-                                 state:(SPUUserUpdateState *)state reply:(Choice)reply {
-    [super showUpdateFoundWithAppcastItem:item state:state reply:^(SPUUserUpdateChoice choice) {
-        if (choice != SPUUserUpdateChoiceInstall) {
-            reply(choice);
-            return;
-        }
-        self.version = item.versionString;
-        self.pending = reply;
-        self.phase = Waiting;
-    }];
+// Sparkle 2.11.2 can install on host death as soon as its first installation
+// stage completes, even before showReadyToInstallAndRelaunch. willExtract is
+// the last callback after downloading and before it launches Autoupdate.
+- (void)updater:(SPUUpdater *)updater willExtractUpdate:(SUAppcastItem *)item {
+    [NSNotificationCenter.defaultCenter postNotificationName:@"ODUpdaterWillStage" object:self];
+    waitForSessions();
+    self.phase = Preparing;
+}
+
+- (void)abort {
+    if (self.phase == Idle || self.phase == Aborted) return;
+    cancelUpdate();
+    self.phase = Aborted;
 }
 
 - (void)showReadyToInstallAndRelaunch:(Choice)reply {
-    if (self.phase != Preparing) {
+    if (self.phase != Preparing || !liveInstaller()) {
         reply(SPUUserUpdateChoiceSkip);
+        [self abort];
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"Open Defense could not verify the installer";
+        alert.informativeText = @"The update was cancelled. Choose Check for Updates… to try again.";
+        [alert runModal];
         return;
     }
     [super showReadyToInstallAndRelaunch:^(SPUUserUpdateChoice choice) {
-        if (choice == SPUUserUpdateChoiceInstall) {
+        if (choice == SPUUserUpdateChoiceInstall && liveInstaller()) {
             self.phase = Relaunching;
             reply(choice);
         } else {
-            // At this point Dismiss schedules installation on quit. Skip cancels
-            // this attempt without skipping the version in future checks.
+            // Dismiss would install on quit. Skip cancels this staged attempt.
             reply(SPUUserUpdateChoiceSkip);
             [self abort];
         }
     }];
 }
 
-- (void)abort {
-    if (self.phase == Idle || self.phase == Aborted) return;
-    self.pending = nil;
-    cancelUpdate();
-    self.phase = Aborted;
-}
-
-- (void)userDidCancelDownload:(SPUUpdater *)updater {
+- (BOOL)updaterShouldRelaunchApplication:(SPUUpdater *)updater {
+    if (self.phase != Preparing && self.phase != Relaunching) return NO;
+    if (liveInstaller() > 0) return YES;
+    // A veto can end the update cycle without an error callback.
     [self abort];
+    return NO;
 }
 
 - (void)updater:(SPUUpdater *)updater didAbortWithError:(NSError *)error {
@@ -80,39 +117,33 @@ static void (*cancelUpdate)(void);
 }
 @end
 
-// The Blood window ticks this on the main thread. It first shows the reason
-// for waiting and asks its own daemon to drain. Never trust a row count or EOF.
-static int32_t step(bool cancel) {
-    if (driver.phase == Aborted) {
-        driver.phase = Idle;
-        return Aborted;
-    }
-    if (driver.phase == Waiting && (cancel || reserveUpdate(driver.version.UTF8String))) {
-        Choice reply = driver.pending;
-        driver.pending = nil;
-        driver.phase = cancel ? Aborted : Preparing;
-        reply(cancel ? SPUUserUpdateChoiceDismiss : SPUUserUpdateChoiceInstall);
-    }
-    return driver.phase;
+static int32_t step(void) {
+    int32_t phase = driver.phase;
+    if (phase == Aborted) driver.phase = Idle;
+    return phase;
+}
+
+static BOOL startSparkle(NSBundle *bundle, NSError **error) {
+    driver = [[ODDriver alloc] initWithHostBundle:bundle delegate:nil];
+    driver.updater = [[SPUUpdater alloc] initWithHostBundle:bundle applicationBundle:bundle
+                                                userDriver:driver delegate:driver];
+    if ([driver.updater startUpdater:error]) return YES;
+    driver.updater = nil;
+    return NO;
 }
 
 ODStartUpdates od_start_updates;
-ODUpdateStep *od_start_updates(bool (*reserve)(const char *), void (*cancel)(void)) {
+ODUpdateStep *od_start_updates(int32_t (*stage)(void), pid_t (*installer)(void), void (*cancel)(void)) {
     NSBundle *bundle = NSBundle.mainBundle;
     NSMenu *menu = NSApp.mainMenu.itemArray.firstObject.submenu;
     NSMenuItem *check = [menu itemWithTitle:@"Check for Updates…"];
     if (!check || !NSThread.isMainThread || driver ||
         ![bundle objectForInfoDictionaryKey:@"SUPublicEDKey"]) return NULL;
-    reserveUpdate = reserve;
+    stageUpdate = stage;
+    liveInstaller = installer;
     cancelUpdate = cancel;
-    driver = [[ODDriver alloc] initWithHostBundle:bundle delegate:nil];
-    driver.updater = [[SPUUpdater alloc] initWithHostBundle:bundle applicationBundle:bundle
-                                                userDriver:driver delegate:driver];
     NSError *error = nil;
-    if (![driver.updater startUpdater:&error]) {
-        driver.updater = nil;
-        return NULL;
-    }
+    if (!startSparkle(bundle, &error)) return NULL;
     check.target = driver;
     check.action = @selector(check:);
     check.enabled = YES;

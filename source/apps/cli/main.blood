@@ -5,6 +5,7 @@ const USAGE: str = "usage: open-defense status | run (claude|codex) [--uncontain
 
 priv extern service Terminal {
     fn relay(fd: i32) -> bool = "od_relay"
+    fn supervise(agent: i32) -> i32 = "od_plain_supervise"
     fn plain(binary: [u8], home: [u8]) -> i32 = "od_plain"
 }
 
@@ -56,28 +57,85 @@ priv fn execute(cmd: od_protocol.Command) -> u8
     0
 }
 
+priv fn connect_observe() -> i32 needs { std.sys.Env, std.sys.Net, std.sys.Unix, std.os.Libc } {
+    let dir = od_ipc.directory()
+    if !dir.starts_with("/") { return -1 }
+    try {
+        let socket = std.os.unix_connect_nonblocking(std.path.join(dir, "control.sock"))?
+        if od_ipc.trusted(socket) {
+            std.os.into_raw(move socket)
+        } else {
+            std.sys.Net.close_quiet(move socket)
+            -1
+        }
+    } catch { std.os.Errno { .. } => -1 }
+}
+
+priv fn observe_reply(file: std.os.Fd) -> str needs { std.sys.Net, std.sys.Clock, std.os.Libc } {
+    // One deadline for the whole line, including replies sent in pieces.
+    let deadline = std.sys.Clock.now() + 2000000000
+    let inbox = std.bytes.Bytes.with_capacity(512)
+    while inbox.len() < 512 {
+        let now = std.sys.Clock.now()
+        if now >= deadline { return "" }
+        let ms = ((deadline - now + 999999) / 1000000).to_i32()
+        let ready = std.os.term_poll(file.borrow().raw_fd(), std.os.POLLIN, ms)
+        if ready == -std.os.EINTR { continue }
+        if ready <= 0 { return "" }
+        let before = inbox.len()
+        let size = std.sys.Net.recv_upto(file, mut inbox, 512 - before) ?? 0
+        if size == 0 { return "" }
+        let end = std.bytes.find_byte(inbox, before, inbox.len(), '\n')
+        if end == inbox.len() { continue }
+        if end + 1 != inbox.len() { return "" }
+        let reply = std.json.decode_bytes<od_protocol.Reply>(inbox.view_of()) ?? od_protocol.Reply { v: 0 }
+        return if reply.v == 1 { reply.status } else { "" }
+    }
+    ""
+}
+
+priv fn observe(fd: i32, agent: str, project: str) -> str needs { std.sys.Net, std.sys.Clock, std.os.Libc } {
+    let command = od_protocol.Command { op: "observe", agent: agent.clone(), project: project.clone() }
+    if !od_ipc.send(fd, std.json.encode(command)) { return "" }
+    let file = std.os.from_raw(fd)
+    let status = observe_reply(file)
+    let _ = std.os.into_raw(move file)
+    status
+}
+
 /// Explicit uncontained runs still work without a daemon. If one is present,
 /// report only their lifetime. The daemon cannot enforce or observe requests.
-priv fn plain(agent: str, project: str) -> u8
-    needs { std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Stdio, Terminal, od_updates.Lease } {
+priv fn supervise(agent: str, project: str) -> u8
+    needs { std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.Clock, std.os.Libc, Terminal, od_updates.Lease } {
     let lease = od_updates.Lease.enter(od_ipc.directory())
     if lease < 0 { return failure("Update in progress or private state unavailable. No agent started.") }
     defer od_updates.Lease.leave(lease)
-    let fd = od_ipc.connect()
+    let fd = connect_observe()
+    if fd >= 0 {
+        let status = observe(fd, agent, project)
+        if status == "draining" {
+            od_ipc.close(fd)
+            return failure("Daemon stopping. No new sessions can start.")
+        }
+        if status != "observing" {
+            od_ipc.close(fd)
+            fd = -1
+            std.sys.Stdio.eprintln("Daemon did not confirm observation.")
+        }
+    }
     defer od_ipc.close(fd)
-    let reply = od_ipc.request(fd, od_protocol.Command { op: "observe", agent: agent.clone(), project: project.clone() })
-    if reply.status == "draining" { return failure("Daemon stopping. No new sessions can start.") }
     std.sys.Stdio.eprintln("Uncontained. No sandbox or network enforcement.")
     let code = Terminal.plain(od_ipc.agent_path(od_protocol.agent_id(agent)), std.sys.Env.var("HOME") ?? "")
     if code < 0 { return failure("Uncontained agent executable unavailable.") }
-    if reply.status == "observing" {
+    if fd >= 0 {
         let _ = od_ipc.send(fd, std.json.encode(od_protocol.Exit { code: code.to_u64() }))
     }
     code.to_u8()
 }
 
 priv fn dispatch(args: Vec<str>)
-    -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.FsSys, Terminal, od_updates.Lease }
+    -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.FsSys, std.sys.Clock, std.os.Libc,
+                  Terminal, od_updates.Lease }
     fails { std.sys.IoError } {
     if args.len() == 1 && args[0] == "status" {
         return execute(od_protocol.Command { op: "status" })?
@@ -89,7 +147,12 @@ priv fn dispatch(args: Vec<str>)
             return execute(od_protocol.Command { op: "run", agent, project })?
         }
         if args[0] == "run" && args.len() == 3 && args[2] == "--uncontained" {
-            return plain(agent, std.sys.cwd()?)
+            let code = Terminal.supervise(od_protocol.agent_id(agent))
+            if code < 0 { return failure("Uncontained session supervisor unavailable. No agent started.") }
+            return code.to_u8()
+        }
+        if args.len() == 2 && args[0] == "--uncontained-session" {
+            return supervise(agent, std.sys.cwd()?)
         }
         if args[0] == "propose" && args.len() == 3 && od_protocol.mode_id(args[2]) >= 0 {
             return execute(od_protocol.Command { op: "propose", agent, mode: args[2].clone() })?
@@ -112,8 +175,8 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError
     2
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Unix } {
-    provide { Terminal, std.sys.FsSys, od_updates.Lease } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Unix, std.sys.Clock } {
+    provide { Terminal, std.sys.FsSys, std.os.Libc, od_updates.Lease } {
         dispatch(std.os.args()) ?? failure("Client I/O failed.")
     }
 }

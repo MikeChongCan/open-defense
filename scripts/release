@@ -37,6 +37,16 @@ app="$PWD/.build/Open Defense.app"
 bin="$app/Contents/MacOS"
 version=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
 [[ $("$bin/open-defense" --version) == "open-defense $version" ]]
+tools="$PWD/.build/sparkle/bin"
+if ! "$dry"; then
+  # Sparkle's -p mode can only look up an existing public key.
+  public=$("$tools/generate_keys" -p --account "$account")
+  embedded=$(plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist")
+  if [[ -z $public || $public != "$embedded" || $public != "$SUPublicEDKey" ]]; then
+    echo 'SUPublicEDKey does not match the Sparkle signing account.' >&2
+    exit 1
+  fi
+fi
 work=$(mktemp -d "$PWD/.build/release.XXXXXXXX")
 dist="$work/artifacts"
 mkdir "$dist"
@@ -65,7 +75,6 @@ if "$dry"; then
   echo "Dry run only. The app is ad-hoc signed and the feed is unsigned."
 else
   asc --profile "$profile" notarization validate --file "$restored"
-  tools="$PWD/.build/sparkle/bin"
   "$tools/generate_appcast" --account "$account" --download-url-prefix "$prefix" \
       --maximum-deltas 0 -o "$feed" "$dist"
   signature=$(python3 -B packaging/appcast.py verify "$feed" "$zip" "$version" "$prefix")

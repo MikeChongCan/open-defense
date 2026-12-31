@@ -38,6 +38,9 @@ cp LICENSE-APACHE LICENSE-MIT "$resources"
   -Wno-unused-parameter -F"$work/sdk" -framework AppKit -framework Sparkle \
   -Wl,-rpath,@loader_path -install_name @rpath/OpenDefenseUpdates.dylib \
   source/packages/updates/sparkle.m -o "$frameworks/OpenDefenseUpdates.dylib"
+/usr/bin/clang -arch arm64 -mmacosx-version-min=15.0 -Wall -Wextra -Werror \
+  -framework CoreFoundation -framework ServiceManagement \
+  source/packages/updates/{guard,installer}.c -o "$bin/open-defense-update-guard"
 cp .build/open-defense-desktop "$bin/Open Defense"
 cp .build/open-defense .build/open-defense-daemon .build/srt-host/node "$bin"
 cp .build/srt-host/LICENSE "$runtime"
@@ -61,11 +64,12 @@ done
 iconutil --convert icns "$icons" --output "$resources/OpenDefense.icns"
 python3 -B packaging/info.py "$contents" "$version"
 plutil -lint "$contents/Info.plist" packaging/node.entitlements
+scripts/check-bundle-runtime "$app"
 scripts/sign-bundle "$app" -
 "$bin/node" --version
 # Keep the matching tools outside the app for scripts/release.
 mkdir -p .build/sparkle/bin
-cp "$work/sdk/bin/"{generate_appcast,sign_update} .build/sparkle/bin/
+cp "$work/sdk/bin/"{generate_appcast,generate_keys,sign_update} .build/sparkle/bin/
 output="$PWD/.build/Open Defense.app"
 if [[ -e $output ]]; then mv "$output" "$work/previous.app"; fi
 mv "$app" "$output"

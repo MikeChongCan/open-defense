@@ -5,6 +5,7 @@
 
 static NSTask *daemonTask, *reviewTask;
 static NSFileHandle *controller;
+int32_t od_daemon_control(int32_t action);
 
 static NSString *executable(void) {
     char path[PATH_MAX], resolved[PATH_MAX];
@@ -35,6 +36,13 @@ bool od_update_menu(void) {
         check.enabled = NO;
         [menu insertItem:[NSMenuItem separatorItem] atIndex:0];
         [menu insertItem:check atIndex:0];
+        // Sparkle calls willExtract synchronously. Close only our own control
+        // pipe at that boundary, before the installer can run on app exit.
+        [NSNotificationCenter.defaultCenter addObserverForName:@"ODUpdaterWillStage" object:nil
+            queue:nil usingBlock:^(NSNotification *notification) {
+                (void)notification;
+                od_daemon_control(2);
+            }];
         return [NSBundle.mainBundle objectForInfoDictionaryKey:@"SUPublicEDKey"] != nil;
     }
 }

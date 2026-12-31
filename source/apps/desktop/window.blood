@@ -153,11 +153,11 @@ priv fn draw(_id: u8, s: State, mut v: ui.View<Action>) {
             if s.update != 0 {
                 v.row("updates", ui.Box { gap: 10.0, pad: ui.Insets.xy(22.0, 9.0), align: .Center }) { mut v =>
                     let note = if s.update == 1 {
-                        "Update waiting. Finish sessions and stop any separately started daemon."
-                    } else { "Installing update. Open Defense will restart." }
+                        "Waiting for the installer to finish. The daemon will start automatically."
+                    } else if s.update == 2 { "Preparing the update. New sessions are paused." }
+                    else { "Installing the update. Open Defense will restart." }
                     label(mut v, "message", note, p.warning, 13.0, ui.FACE_MEDIUM)
                     v.describe_live_polite()
-                    if s.update == 1 { button(mut v, p, "cancel", "Cancel Update", .CancelUpdate) }
                 }
             }
             content(mut v, p, s)

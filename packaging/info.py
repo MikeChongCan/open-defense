@@ -31,6 +31,7 @@ info = dict(
     SUAutomaticallyUpdate=False,
     SUEnableSystemProfiling=False,
     SURequireSignedFeed=True,
+    SUVerifyUpdateBeforeExtraction=True,
     SURequireFeedBundleIdentifier=True,
 )
 public = os.environ.get("SUPublicEDKey")

@@ -11,7 +11,7 @@ priv enum Link { Loading, Online, Offline, Lost }
 @derive(Copy, Eq)
 priv enum Action {
     Tick, Go(Section), Show(Filter), Pick(u64), Older, Newer, Latest, Refresh,
-    Start, Stop, Review, CancelUpdate, CopyCommand, Quit,
+    Start, Stop, Review, CopyCommand, Quit,
 }
 
 priv struct Browser {
@@ -22,6 +22,7 @@ priv struct Browser {
     page: od_protocol.Page = od_protocol.Page {}
     session: od_protocol.Session = od_protocol.Session {}
     selected: u64 = 0
+    displaced: bool = false
     history: Vec<u64> = []
     session_history: Vec<u64> = []
 }
@@ -73,6 +74,7 @@ priv fn pick(mut b: Browser, index: u64) {
 priv fn reload(mut b: Browser) {
     b.page = od_protocol.Page {}
     b.selected = 0
+    b.displaced = false
     b.link = .Loading
 }
 
@@ -109,22 +111,28 @@ priv fn navigate(mut b: Browser, action: Action) -> bool {
         }
         .Latest => b.history.clear()
         .Pick(index) => {
+            if index < count(b) { b.displaced = false }
             pick(mut b, index)
             return false
         }
         .Refresh => return true,
         _ => return false,
     }
+    if b.section == .Sessions && (action == .Older || action == .Newer || action == .Latest) {
+        b.session = od_protocol.Session {}
+    }
     reload(mut b)
     true
 }
 
 priv fn valid_rows(page: od_protocol.Page, q: od_protocol.Query) -> bool {
-    if page.v != 1 || page.section != q.section || page.sessions.len() + page.events.len() > q.limit ||
-       (q.section != "sessions" && !page.sessions.is_empty()) ||
-       (q.section != "activity" && !page.events.is_empty()) ||
-       (page.more && page.sessions.len() + page.events.len() != q.limit) { return false }
+    let events = q.section == "activity"
+    let rows = if events { page.events.len() } else { page.sessions.len() }
+    if page.v != 1 || page.section != q.section || rows > q.limit || (page.more && rows != q.limit) ||
+       (!events && !page.events.is_empty()) ||
+       (events && (page.sessions.len() != 1 || page.sessions[0].id != q.session)) { return false }
     if q.section == "policy" {
+        if !page.sessions.is_empty() { return false }
         if (od_protocol.mode_id(page.claude) < 0 && page.claude != "unknown") ||
            (od_protocol.mode_id(page.codex) < 0 && page.codex != "unknown") { return false }
         return (page.pending_agent.is_empty() && page.pending_mode.is_empty()) ||
@@ -132,7 +140,7 @@ priv fn valid_rows(page: od_protocol.Page, q: od_protocol.Query) -> bool {
     }
     if !page.claude.is_empty() || !page.codex.is_empty() ||
        !page.pending_agent.is_empty() || !page.pending_mode.is_empty() { return false }
-    let cursor = q.before
+    let cursor = if events { 0 } else { q.before }
     for session in page.sessions {
         if session.id == 0 || session.id > od_protocol.MAX_ID || (cursor != 0 && session.id >= cursor) {
             return false
@@ -146,6 +154,7 @@ priv fn valid_rows(page: od_protocol.Page, q: od_protocol.Query) -> bool {
         }
         cursor = session.id
     }
+    cursor = q.before
     for event in page.events {
         if event.id == 0 || event.id > od_protocol.MAX_ID || (cursor != 0 && event.id >= cursor) ||
             (q.filter == "denied" && event.decision != "deny") ||
@@ -173,11 +182,15 @@ priv fn accept_page(mut b: Browser, move page: od_protocol.Page) -> bool {
     b.seen = true
     b.selected = 0
     if b.page.section == "sessions" && b.page.sessions.is_empty() { b.session = od_protocol.Session {} }
+    if b.page.section == "activity" { b.session = b.page.sessions[0].clone() }
     for i in 0..count(b) {
         if row_id(b, i) == previous { b.selected = i }
     }
     let selected = b.selected
     pick(mut b, selected)
+    if b.page.section == "sessions" && previous != 0 && b.session.id != 0 && b.session.id != previous {
+        b.displaced = true
+    }
     if b.page.section == "sessions" && activity(b) {
         reload(mut b)
         return true

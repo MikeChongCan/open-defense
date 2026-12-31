@@ -75,6 +75,16 @@ class Desktop(unittest.TestCase):
                     self.assertEqual(row["source"], source)
             self.assertEqual(page(self.root, "activity", 21)["events"][0]["host"], "other.example.test")
 
+    def test_activity_has_exactly_one_current_session_independent_of_the_event_cursor(self):
+        populate(self.root, count=4)
+        with daemon(self.root):
+            selected = page(self.root)["sessions"][0]
+            for filter in ("", "denied", "unknown"):
+                result = page(self.root, "activity", 24, before=2, filter=filter, limit=1)
+                self.assertEqual(result["sessions"], [selected])
+                self.assertLessEqual(len(result["events"]), 1)
+            self.assertEqual(page(self.root, "activity", 25)["status"], "denied")
+
     def test_migrate_without_inventing_coverage(self):
         self.db.parent.mkdir(mode=0o700)
         with sqlite3.connect(self.db) as db:
@@ -100,6 +110,22 @@ class Desktop(unittest.TestCase):
             self.assertEqual(page(self.root, "policy", limit=1)["claude"], "offline")
         with sqlite3.connect(self.db) as db:
             self.assertEqual(db.execute("SELECT value FROM revision").fetchone(), (7,))
+
+    def test_activity_at_the_maximum_id_still_fits_one_frame(self):
+        with daemon(self.root):
+            pass
+        maximum = 2**63 - 1
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO session(id,agent,started_at,ended_at,project,containment)"
+                       " VALUES(?,2,?,?,?,0)", (maximum, maximum, maximum, "\\" * 130))
+            db.executemany("INSERT INTO fact(id,session_id,kind,allowed,recorded_at,host,method,source)"
+                           " VALUES(?,?,1,0,?,?,'OPTIONS',2)",
+                           [(maximum - i, maximum, maximum, "a" * 253) for i in range(10)])
+        with daemon(self.root):
+            result = page(self.root, "activity", maximum)
+            self.assertEqual([row["id"] for row in result["sessions"]], [maximum])
+            self.assertEqual(len(result["events"]), 9)
+            self.assertTrue(result["more"])
 
     def test_full_pages_with_long_labels_and_hostile_project_name(self):
         self.agent.write_text("#!/bin/sh\nexit 0\n")
@@ -149,7 +175,9 @@ class Desktop(unittest.TestCase):
                         session = page(self.root)["sessions"][0]
                         self.assertEqual((session["project"], session["containment"], session["state"]),
                                          ("project", mode, "running"))
-                        events = page(self.root, "activity", session["id"])["events"]
+                        activity = page(self.root, "activity", session["id"])
+                        self.assertEqual(activity["sessions"], [session])
+                        events = activity["events"]
                         if mode == "contained":
                             self.assertEqual(len(events), 1)
                             self.assertEqual([events[0][k] for k in ("host","method","decision","source")],
@@ -159,7 +187,9 @@ class Desktop(unittest.TestCase):
                     finally:
                         proc.communicate(input=b"finish\n", timeout=8)
                 self.assertEqual(proc.returncode, 0)
-                self.assertEqual(page(self.root)["sessions"][0]["state"], "finished")
+                ended = page(self.root)["sessions"][0]
+                self.assertEqual(ended["state"], "finished")
+                self.assertEqual(page(self.root, "activity", session["id"])["sessions"], [ended])
         self.assertNotIn(b"path-secret", self.db.read_bytes())
         self.assertNotIn(str(self.root).encode(), self.db.read_bytes())
 

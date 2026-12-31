@@ -23,6 +23,15 @@ priv fn policy_row(mut v: ui.View<Action>, p: Colors, name: str, mode: str) {
     }
 }
 
+priv fn review_message(status: i32) -> str {
+    match status {
+        1 => "Waiting for authentication…",
+        2 => "The daemon applied the change.",
+        3 => "Change not applied. Open the app signed with Developer ID. Run open-defense propose again, then choose Review Change… within three minutes and authenticate.",
+        _ => "",
+    }
+}
+
 priv fn policy(mut v: ui.View<Action>, p: Colors, s: State) {
     let page = s.browser.page
     label(mut v, "heading", "Current network policy", p.ink, 16.0, ui.FACE_SEMIBOLD)
@@ -44,12 +53,7 @@ priv fn policy(mut v: ui.View<Action>, p: Colors, s: State) {
     } else {
         label(mut v, "none", "No change is waiting for approval.", p.secondary, 14.0, ui.FACE_REGULAR)
     }
-    let result = match s.review {
-        1 => "Waiting for authentication…",
-        2 => "The daemon applied the change.",
-        3 => "Change not applied. Review needs a signed app, a current proposal and owner approval.",
-        _ => "",
-    }
+    let result = review_message(s.review)
     if !result.is_empty() {
         label(mut v, "result", result, p.secondary, 13.0, ui.FACE_REGULAR)
         v.describe_live_polite()
@@ -78,10 +82,10 @@ priv fn inspect(mut v: ui.View<Action>, p: Colors, b: Browser) {
                 let r = b.session
                 detail(mut v, p, "Session", "${agent_name(r.agent)}  ·  #${r.id}")
                 detail(mut v, p, "Project", known(r.project))
+                detail(mut v, p, "State", known(r.state))
+                detail(mut v, p, "Mode", known(r.containment))
                 if b.section == .Sessions {
                     detail(mut v, p, "Started (UTC)", timestamp(r.started))
-                    detail(mut v, p, "State", known(r.state))
-                    detail(mut v, p, "Mode", known(r.containment))
                     button(mut v, p, "activity", "View Activity", .Go(.Activity))
                 } else if b.selected < b.page.events.len() {
                     let e = b.page.events[b.selected]

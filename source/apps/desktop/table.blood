@@ -141,6 +141,10 @@ priv fn table(mut v: ui.View<Action>, p: Colors, b: Browser) {
             option(mut v, p, b, .Unknown, "Unknown")
             v.spacer("space", .Fill, .Fill)
             button(mut v, p, "back", "Sessions", .Go(.Sessions))
+        } else if b.displaced {
+            label(mut v, "moved", "Your selection moved off this page. Session #${b.session.id} is selected.",
+                  p.warning, 13.0, ui.FACE_MEDIUM)
+            v.describe_live_polite()
         } else {
             label(mut v, "order", "Newest sessions first", p.secondary, 13.0, ui.FACE_MEDIUM)
         }

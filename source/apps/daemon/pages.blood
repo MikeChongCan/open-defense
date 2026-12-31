@@ -20,7 +20,10 @@ priv fn verb(q: od_protocol.Question) -> str {
 }
 
 priv fn sessions(q: od_protocol.Query, mut page: od_protocol.Page) -> bool needs { od_store.Store } {
-    let before = q.before
+    // Activity needs one exact session, even if no events match. Store.session
+    // uses an exclusive cursor and zero addresses the highest possible ID.
+    let exact = q.section == "activity"
+    let before = if !exact { q.before } else if q.session == od_protocol.MAX_ID { 0 } else { q.session + 1 }
     let bytes = Vec.filled<u8>(130, 0)
     for i in 0..=q.limit {
         let id: u64 = 0
@@ -29,8 +32,8 @@ priv fn sessions(q: od_protocol.Query, mut page: od_protocol.Page) -> bool needs
         let protection: i32 = -1
         let state: i32 = 0
         let n = od_store.Store.session(before, mut id, mut started, mut agent, mut protection, mut state, mut bytes)
-        if n == -2 { return true }
-        if n < 0 || n > 130 { return false }
+        if n == -2 { return !exact }
+        if n < 0 || n > 130 || (exact && id != q.session) { return false }
         if i == q.limit {
             page.more = true
             break
@@ -50,6 +53,7 @@ priv fn sessions(q: od_protocol.Query, mut page: od_protocol.Page) -> bool needs
             },
         }
         page.sessions.push(move item)
+        if exact { return true }
         before = id
     }
     true
@@ -99,7 +103,7 @@ priv fn query(fd: i32, line: str, pending: Pending, now: u64) -> bool needs { st
     if q.section == "sessions" {
         if !sessions(q, mut page) { return deny(fd) }
     } else if q.section == "activity" {
-        if !activity(q, mut page) { return deny(fd) }
+        if !sessions(q, mut page) || !activity(q, mut page) { return deny(fd) }
     } else {
         page.claude = current(1)
         page.codex = current(2)

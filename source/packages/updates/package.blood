@@ -3,7 +3,10 @@ Package {
     name: "od_updates"
     caps: []
     ffi: Ffi {
-        symbols: ["od_enter", "od_leave", "od_update_init", "od_update_step"]
-        macos: Link { c_sources: ["lease.c", "loader.c"] }
+        symbols: ["od_enter", "od_leave", "od_update_init", "od_update_step", "od_update_busy"]
+        macos: Link {
+            c_sources: ["lease.c", "loader.c", "installer.c", "handoff.c"]
+            frameworks: ["CoreFoundation", "ServiceManagement"]
+        }
     }
 }

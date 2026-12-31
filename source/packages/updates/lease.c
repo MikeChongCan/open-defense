@@ -1,5 +1,5 @@
-// The lock closes the admission race. Its version marker covers the interval
-// between the old process exiting and Sparkle starting the replacement.
+// Locks belong to open file descriptions. Ignore bytes left by old builds.
+#include "bridge.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -29,9 +29,14 @@ static int open_gate(const uint8_t *dir, size_t len, int operation)
     close(root);
     if (fd < 0) return -1;
     if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
-        st.st_uid != geteuid() || (st.st_mode & 07777) != 0600 || flock(fd, operation | LOCK_NB)) {
+        st.st_uid != geteuid() || (st.st_mode & 07777) != 0600) {
         close(fd);
         return -1;
+    }
+    if (flock(fd, operation | LOCK_NB)) {
+        int result = errno == EWOULDBLOCK ? -2 : -1;
+        close(fd);
+        return result;
     }
     return fd;
 }
@@ -68,25 +73,22 @@ static bool installation(char out[PATH_MAX])
     return len > 0 && len < PATH_MAX;
 }
 
-static int enter(const uint8_t *dir, size_t len, int operation)
-{
-    int fd = open_gate(dir, len, operation);
-    if (fd < 0) return -1;
-    if (lseek(fd, 0, SEEK_END) == 0) return fd;
-    close(fd);
-    return -1;
-}
-
 static int shared_install = -1;
 
 int32_t od_enter(const uint8_t *dir, size_t len)
 {
     char bundle[PATH_MAX];
     if (shared_install >= 0 || !installation(bundle)) return -1;
-    int fd = enter(dir, len, LOCK_SH);
+    int fd = open_gate(dir, len, LOCK_SH);
     if (fd < 0 || !bundle[0]) return fd;
-    shared_install = enter((const uint8_t *)bundle, strlen(bundle), LOCK_SH);
-    if (shared_install >= 0) return fd;
+    int second = open_gate((const uint8_t *)bundle, strlen(bundle), LOCK_SH);
+    // If both the app and guard were killed, the actual running job still
+    // prevents a new session. Never use a recorded PID or an elapsed timeout.
+    if (second >= 0 && !od_installer_pid()) {
+        shared_install = second;
+        return fd;
+    }
+    if (second >= 0) close(second);
     close(fd);
     return -1;
 }
@@ -103,71 +105,62 @@ static int exclusive[2] = {-1, -1};
 static char gates[2][PATH_MAX];
 static int count;
 
-// An aborted download can reopen admission. Do not clear on normal process exit.
-void od_cancel_update(void)
+// Configuration must not acquire a lock or make startup depend on a version.
+bool od_configure(const uint8_t *dir, size_t len)
+{
+    if (exclusive[0] >= 0) return false;
+    count = 0;
+    if (!len || len >= PATH_MAX || dir[0] != '/' || memchr(dir, 0, len) ||
+        !installation(gates[1])) return false;
+    memcpy(gates[0], dir, len);
+    gates[0][len] = 0;
+    count = gates[1][0] && strcmp(gates[0], gates[1]) ? 2 : 1;
+    return true;
+}
+
+bool od_update_busy(void)
 {
     for (int i = 0; i < count; ++i) {
-        int fd = exclusive[i];
-        if (fd < 0) continue;
-        if (!ftruncate(fd, 0)) fsync(fd);
-        close(fd);
+        int fd = open_gate((const uint8_t *)gates[i], strlen(gates[i]), LOCK_SH);
+        if (fd == -2) return true;
+        if (fd >= 0) close(fd);
+    }
+    return count && gates[1][0] && od_installer_pid() > 0;
+}
+
+void od_cancel_update(void)
+{
+    od_finish_handoff();
+    for (int i = 0; i < count; ++i) {
+        if (exclusive[i] >= 0) close(exclusive[i]);
         exclusive[i] = -1;
     }
 }
 
-bool od_reserve_update(const char *version)
+int32_t od_reserve_update(void)
 {
-    if (exclusive[0] >= 0) return true;
-    size_t n = version ? strlen(version) : 0;
-    if (!count || !n || n > 64 || strspn(version, "0123456789.") != n) return false;
+    if (exclusive[0] >= 0) return 1;
+    if (!count) return -1;
     for (int i = 0; i < count; ++i) {
-        exclusive[i] = enter((const uint8_t *)gates[i], strlen(gates[i]), LOCK_EX);
-        if (exclusive[i] < 0) {
-            for (int j = 0; j < i; ++j) {
-                close(exclusive[j]);
-                exclusive[j] = -1;
-            }
-            return false;
-        }
-    }
-    for (int i = 0; i < count; ++i) {
-        if (write(exclusive[i], version, n) != (ssize_t)n || fsync(exclusive[i])) {
+        int fd = open_gate((const uint8_t *)gates[i], strlen(gates[i]), LOCK_EX);
+        if (fd < 0) {
             od_cancel_update();
-            return false;
+            return fd == -2 ? 0 : -1;
         }
+        exclusive[i] = fd;
     }
-    return true;
+    return 1;
 }
 
-static bool installed(const uint8_t *dir, size_t len, const uint8_t *version, size_t size)
+// 0 means sessions are finishing. Never let Sparkle stage without a guard.
+int32_t od_stage_update(void)
 {
-    int fd = open_gate(dir, len, LOCK_EX);
-    if (fd < 0) {
-        // A separately started daemon or an uncontained CLI can already own a lease.
-        int shared = enter(dir, len, LOCK_SH);
-        if (shared >= 0) close(shared);
-        return shared >= 0;
-    }
-    char target[65];
-    ssize_t n = read(fd, target, sizeof(target));
-    bool ok = n == 0 || (n == (ssize_t)size && !memcmp(version, target, size) &&
-                         !ftruncate(fd, 0) && !fsync(fd));
-    close(fd);
-    return ok;
-}
-
-bool od_installed(const uint8_t *dir, size_t len, const uint8_t *version, size_t size)
-{
-    if (exclusive[0] >= 0) return false;
-    count = 0;
-    if (!len || len >= PATH_MAX || memchr(dir, 0, len) || !size || size > 64 ||
-        !installation(gates[1])) return false;
-    memcpy(gates[0], dir, len);
-    gates[0][len] = 0;
-    int required = gates[1][0] && strcmp(gates[0], gates[1]) ? 2 : 1;
-    for (int i = 0; i < required; ++i) {
-        if (!installed((const uint8_t *)gates[i], strlen(gates[i]), version, size)) return false;
-    }
-    count = required;
-    return true;
+    // A controller and guard can both die while the installer survives.
+    // Refuse to replace that job with a second Sparkle installation.
+    if (exclusive[0] < 0 && od_installer_pid() > 0) return -1;
+    int32_t result = od_reserve_update();
+    if (result != 1) return result;
+    if (od_handoff(exclusive[0], exclusive[count - 1])) return 1;
+    od_cancel_update();
+    return -1;
 }

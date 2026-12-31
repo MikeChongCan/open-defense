@@ -52,17 +52,16 @@ priv fn lifecycle(mut s: State, action: Action) needs { Mac, od_updates.Updater,
         s.command = launch_command()
         s.bundled = Mac.bundled()
         if s.bundled {
-            s.update_error = !Mac.update_menu() || !od_updates.Updater.init(od_ipc.directory(), od_protocol.VERSION)
-            s.daemon = Mac.daemon(1)
+            let menu = Mac.update_menu()
+            s.update_error = !od_updates.Updater.init(od_ipc.directory(), menu)
+            s.restart = true
         }
     }
     if !s.bundled { return }
+    let managed = s.daemon == 1
     s.daemon = Mac.daemon(0)
-    let update = od_updates.Updater.step(action == .CancelUpdate)
-    if update == 1 && s.daemon == 1 {
-        s.restart = true
-        s.daemon = Mac.daemon(2)
-    }
+    let update = od_updates.Updater.step()
+    if managed && update != 0 { s.restart = true }
     if update == 3 { s.update = 0 } else { s.update = update }
     if s.update != 0 { return }
     if action == .Stop {
@@ -70,6 +69,13 @@ priv fn lifecycle(mut s: State, action: Action) needs { Mac, od_updates.Updater,
         s.daemon = Mac.daemon(2)
         s.restart = false
     } else if (action == .Start || s.restart) && s.daemon == 0 {
+        // Startup can race the final exit of the previous installer's guard.
+        // Keep checking automatically without spawning a failing daemon in a loop.
+        if od_updates.Updater.busy() {
+            s.update = 1
+            s.restart = true
+            return
+        }
         s.stopped = false
         s.daemon = Mac.daemon(1)
         s.restart = false

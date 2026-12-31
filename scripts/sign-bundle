@@ -23,6 +23,7 @@ sign_code "$version/Updater.app"
 sign_code "$framework"
 sign_code "$frameworks/OpenDefenseUpdates.dylib" --identifier org.open-defense.updates
 sign_code "$bin/node" --identifier org.open-defense.node --entitlements packaging/node.entitlements
+sign_code "$bin/open-defense-update-guard" --identifier org.open-defense.update-guard
 sign_code "$bin/open-defense-daemon" --identifier org.open-defense.daemon
 sign_code "$bin/open-defense" --identifier org.open-defense.cli
 sign_code "$app"
