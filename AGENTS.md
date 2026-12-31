@@ -193,7 +193,9 @@ srt or macOS update.
 - The login Keychain is readable by default, and srt has no setting for the Keychain services
   ([issue 755](https://github.com/anthropics/sandbox-runtime/issues/755), open). The reported workaround is
   to deny reads of `~/Library/Keychains`. It is not proven for the data-protection Keychain. The escape
-  test must cover both.
+  test must cover both. A missing entitlement is an unknown result. Use a dedicated,
+  entitled QA build and an isolated Mac account before trusting real agent logins.
+  A missing DNS event is also unknown. Never infer OS denial from a failed lookup.
 
 ## Where agents keep their files
 

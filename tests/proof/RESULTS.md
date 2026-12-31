@@ -38,3 +38,18 @@ No system proxy or trust store changes. No active user profile or sign-in.
 - The pinned srt source writes a temporary private key in its default CA path.
   The proof passes an in-memory pair and checks for an empty key path, a public
   trust bundle and no private key material in the proxy temporary directory.
+- `tests/proof/run dns` attempted one fixed example.com lookup. It did not resolve.
+  The proxy saw 0 of 1 attempts. This does not prove that DNS is closed.
+- The [Keychain fixture](keychain/README.md) read its own login marker before and
+  after the sandbox check. Inside, the same read returned -25300. Cleanup succeeded.
+  The data-protection add returned -34018 (missing entitlement). No second marker
+  was created. The combined check exited 2 and needs an entitled QA build.
+- After building, the owner can run `tests/proof/owner` on a disposable QA Mac.
+  The script uses fresh projects and profiles and checks a fixed coding task.
+  It removes the temporary profiles on exit. No login or transcript is copied.
+  Agent-specific sign-in, HTTPS payload and account visibility, WebSocket fallback
+  and coding remain unverified for both agents. The synthetic stream cannot prove them.
+
+Reproduce the proxy checks after `source/srt-host/build.sh` with
+`tests/proof/run stream short`, `tests/proof/run stream ws` and
+`tests/proof/run stream full`. The last command takes 30 minutes.
