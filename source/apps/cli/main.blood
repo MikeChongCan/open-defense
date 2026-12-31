@@ -1,12 +1,11 @@
 /// The Open Defense client. Contained sessions always require a daemon.
 namespace od_cli
 
-const VERSION: str = "0.0.1"
 const USAGE: str = "usage: open-defense status | run (claude|codex) [--uncontained] | propose (claude|codex) (offline|provider) | --version"
 
 priv extern service Terminal {
     fn relay(fd: i32) -> bool = "od_relay"
-    fn plain(binary: [u8], home: [u8]) = "od_plain"
+    fn plain(binary: [u8], home: [u8]) -> i32 = "od_plain"
 }
 
 priv fn failure(message: str) -> u8 needs { std.sys.Stdio } {
@@ -40,6 +39,7 @@ priv fn execute(cmd: od_protocol.Command) -> u8
             }
             return failure("Session stopped. The daemon failed or is unavailable.")
         },
+        "draining" => return failure("Daemon stopping. No new sessions can start."),
         "missing-agent" => return failure("Agent executable unavailable. No agent started."),
         "missing-helper" => return failure("Sandbox startup failed. The bundled helper or Node executable is missing."),
         "invalid-project" => return failure("Sandbox startup failed. Choose a separate project outside the guard and private settings."),
@@ -56,8 +56,28 @@ priv fn execute(cmd: od_protocol.Command) -> u8
     0
 }
 
+/// Explicit uncontained runs still work without a daemon. If one is present,
+/// report only their lifetime. The daemon cannot enforce or observe requests.
+priv fn plain(agent: str, project: str) -> u8
+    needs { std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Stdio, Terminal, od_updates.Lease } {
+    let lease = od_updates.Lease.enter(od_ipc.directory())
+    if lease < 0 { return failure("Update in progress or private state unavailable. No agent started.") }
+    defer od_updates.Lease.leave(lease)
+    let fd = od_ipc.connect()
+    defer od_ipc.close(fd)
+    let reply = od_ipc.request(fd, od_protocol.Command { op: "observe", agent: agent.clone(), project: project.clone() })
+    if reply.status == "draining" { return failure("Daemon stopping. No new sessions can start.") }
+    std.sys.Stdio.eprintln("Uncontained. No sandbox or network enforcement.")
+    let code = Terminal.plain(od_ipc.agent_path(od_protocol.agent_id(agent)), std.sys.Env.var("HOME") ?? "")
+    if code < 0 { return failure("Uncontained agent executable unavailable.") }
+    if reply.status == "observing" {
+        let _ = od_ipc.send(fd, std.json.encode(od_protocol.Exit { code: code.to_u64() }))
+    }
+    code.to_u8()
+}
+
 priv fn dispatch(args: Vec<str>)
-    -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.FsSys, Terminal }
+    -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.FsSys, Terminal, od_updates.Lease }
     fails { std.sys.IoError } {
     if args.len() == 1 && args[0] == "status" {
         return execute(od_protocol.Command { op: "status" })?
@@ -69,9 +89,7 @@ priv fn dispatch(args: Vec<str>)
             return execute(od_protocol.Command { op: "run", agent, project })?
         }
         if args[0] == "run" && args.len() == 3 && args[2] == "--uncontained" {
-            std.sys.Stdio.eprintln("Uncontained. No sandbox or network enforcement.")
-            Terminal.plain(od_ipc.agent_path(od_protocol.agent_id(agent)), std.sys.Env.var("HOME") ?? "")
-            return failure("Uncontained agent executable unavailable.")
+            return plain(agent, std.sys.cwd()?)
         }
         if args[0] == "propose" && args.len() == 3 && od_protocol.mode_id(args[2]) >= 0 {
             return execute(od_protocol.Command { op: "propose", agent, mode: args[2].clone() })?
@@ -87,7 +105,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError
         return 0
     }
     if args.len() == 1 && args[0] == "--version" {
-        std.sys.Stdio.write_out("open-defense $VERSION\n")?
+        std.sys.Stdio.write_out("open-defense ${od_protocol.VERSION}\n")?
         return 0
     }
     std.sys.Stdio.eprintln(USAGE)
@@ -95,7 +113,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Unix } {
-    provide { Terminal, std.sys.FsSys } {
+    provide { Terminal, std.sys.FsSys, od_updates.Lease } {
         dispatch(std.os.args()) ?? failure("Client I/O failed.")
     }
 }

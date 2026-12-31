@@ -1,0 +1,146 @@
+namespace od_desktop
+
+priv extern service Mac {
+    fn bundled() -> bool = "od_bundled"
+    fn update_menu() -> bool = "od_update_menu"
+    fn daemon_path(mut bytes: [u8]) -> i32 = "od_daemon_path"
+    fn light() -> bool = "od_light"
+    fn copy_command(bytes: [u8]) -> bool = "od_copy_command"
+    fn daemon(action: i32) -> i32 = "od_daemon_control"
+    fn review(start: bool) -> i32 = "od_review_control"
+}
+
+priv struct State {
+    browser: Browser = Browser {}
+    fetch: Fetch
+    light: bool = true
+    bundled: bool = false
+    initialized: bool = false
+    command: str = ""
+    copied: bool = false
+    daemon: i32 = 0
+    stopped: bool = false
+    review: i32 = 0
+    update: i32 = 0
+    restart: bool = false
+    update_error: bool = false
+}
+
+priv fn shell_quote(path: str) -> str {
+    let quoted = path.replace("'", "'\\''")
+    "'$quoted'"
+}
+
+priv fn launch_command() -> str needs { std.sys.Env, Mac } {
+    let data = Vec.filled<u8>(1024, 0)
+    let n = Mac.daemon_path(mut data)
+    if n <= 0 || n > 1024 { return "" }
+    let path = std.text.from_utf8_slice(data[0..n.to_u64()]) ?? ""
+    if path.is_empty() || std.text.escape_term_hazards(path) != path { return "" }
+    let command = shell_quote(path)
+    if std.sys.Env.var("OD_STATE") is .Some(dir) {
+        if dir.len() > 1024 || std.text.escape_term_hazards(dir) != dir { return "" }
+        return "OD_STATE=${shell_quote(dir)} $command"
+    }
+    command
+}
+
+priv fn lifecycle(mut s: State, action: Action) needs { Mac, od_updates.Updater, std.sys.Env } {
+    s.light = Mac.light()
+    if !s.initialized {
+        s.initialized = true
+        s.command = launch_command()
+        s.bundled = Mac.bundled()
+        if s.bundled {
+            s.update_error = !Mac.update_menu() || !od_updates.Updater.init(od_ipc.directory(), od_protocol.VERSION)
+            s.daemon = Mac.daemon(1)
+        }
+    }
+    if !s.bundled { return }
+    s.daemon = Mac.daemon(0)
+    let update = od_updates.Updater.step(action == .CancelUpdate)
+    if update == 1 && s.daemon == 1 {
+        s.restart = true
+        s.daemon = Mac.daemon(2)
+    }
+    if update == 3 { s.update = 0 } else { s.update = update }
+    if s.update != 0 { return }
+    if action == .Stop {
+        s.stopped = true
+        s.daemon = Mac.daemon(2)
+        s.restart = false
+    } else if (action == .Start || s.restart) && s.daemon == 0 {
+        s.stopped = false
+        s.daemon = Mac.daemon(1)
+        s.restart = false
+        s.copied = false
+    }
+}
+
+priv fn finish_stop(mut s: State) needs { std.sys.Net } {
+    if !s.stopped || s.daemon != 0 { return }
+    // A requested shutdown is not an unexpected connection failure. Forget
+    // the previous daemon before looking for a separately started one.
+    disconnect(mut s.fetch)
+    s.browser.seen = false
+    lost(mut s.browser, false)
+    s.stopped = false
+}
+
+priv fn dispatch(mut s: State, action: Action)
+    needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.os.Libc, Mac, od_updates.Updater } {
+    lifecycle(mut s, action)
+    let previous = s.fetch.fd
+    finish_stop(mut s)
+    if action == .CopyCommand { s.copied = Mac.copy_command(s.command) }
+    let review = Mac.review(action == .Review && can_review(s.browser))
+    if review != 0 { s.review = review }
+    if navigate(mut s.browser, action) || review > 1 || action == .Start || action == .Stop {
+        disconnect(mut s.fetch)
+    }
+    // Shell.fd watches the open file, not successive uses of its number. Omit
+    // the registration for a shell pass before replacing a cancelled request.
+    if previous >= 0 && s.fetch.fd < 0 { return }
+    refresh(mut s.browser, mut s.fetch, std.sys.Clock.now())
+}
+
+priv fn shell(s: State, mut sh: ui.app.Shell<u8, Action>) {
+    sh.window_with(1, "Open Defense", ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.Size { w: 1232.0, h: 732.0 },
+            min: .Some(ui.Size { w: 1080.0, h: 660.0 }),
+        },
+        theme: if s.light { .Light } else { .Dark },
+        capacity: 512,
+    })
+    // During extraction, quitting could schedule an installation without
+    // relaunching. Keep the window until Sparkle requests the restart.
+    if s.update == 2 {
+        sh.on_quit(.Quit)
+        sh.on_close(.Quit)
+    }
+    sh.every("refresh", std.time.millis(250), .Tick)
+    if s.fetch.fd >= 0 {
+        sh.fd(s.fetch.fd, .Tick)
+    } else if s.initialized && s.fetch.next == 0 {
+        sh.at("next-page", 0, .Tick)
+    }
+}
+
+priv fn desktop() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Net, std.sys.Unix,
+        std.sys.Clock, std.os.Libc, Mac, od_updates.Updater } {
+    let state = State { fetch: Fetch { inbox: std.bytes.Bytes.with_capacity(4097) } }
+    defer { let _ = Mac.daemon(2) }
+    defer disconnect(mut state.fetch)
+    let runner = ui.app.Runner.open<u8, Action>()
+    defer runner.close()
+    loop {
+        let more = runner.next(mut state, shell, draw,
+            |mut s, move msg, mut commands| {
+                dispatch(mut s, msg)
+                if msg == .Quit && s.update == 4 { commands.quit() }
+            })
+        if !more { break }
+    }
+    if runner.has_open_error(1) { 2 } else { 0 }
+}

@@ -28,8 +28,9 @@ test('coalesced and fragmented replies match only their own request', async () =
   const pair1 = pair()
   const { control, writes, reply, losses } = pair1
   const a = control.ask('connect', 'example.test', 443)
-  const b = control.ask('https', 'example.test', 443)
-  assert.deepEqual(writes[0], { v: 1, seq: 1, kind: 'connect', host: 'example.test', port: 443, code: 0 })
+  const b = control.ask('https', 'example.test', 443, 0, 'POST')
+  assert.equal(writes[1].method, 'POST')
+  assert.deepEqual(writes[0], { v: 1, seq: 1, kind: 'connect', host: 'example.test', port: 443, code: 0, method: '' })
   const data = answer(2, 'allow') + answer(1, 'deny')
   reply(data.slice(0, 12))
   reply(data.slice(12))

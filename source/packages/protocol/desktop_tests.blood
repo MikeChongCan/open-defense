@@ -1,0 +1,13 @@
+namespace od_protocol
+
+test "desktop text escapes control and direction scalars with a UTF-8 byte budget" {
+    let hostile = std.text.from_utf8([0x61, 0x00, 0x1b, 0xc2, 0x85, 0xe2, 0x80, 0xae,
+                                      0xe2, 0x81, 0xa7, 0x0d, 0x0a])?
+    assert visible(hostile, 100) == "a\\0\\x1b\\u{0085}\\u{202e}\\u{2067}\\r\\n"
+    assert visible("abc🛡def", 5) == "abc…"
+    assert visible("scope", 5) == "scope"
+    assert visible("\n\n\n\n", 3).len() <= 6
+    assert !valid_query(Query { section: "sessions", limit: 0 })
+    assert !valid_query(Query { section: "activity", session: 1, limit: PAGE_SIZE, filter: "allow" })
+    assert valid_query(Query { section: "policy", limit: 1 })
+}

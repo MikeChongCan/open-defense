@@ -1,0 +1,150 @@
+namespace od_desktop
+
+priv fn empty(mut v: ui.View<Action>, p: Colors, symbol: str, title: str, note: str) {
+    v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.all(36.0) }) { mut v =>
+        v.system_symbol("icon", symbol, 44.0, 34.0, 0, .Color { color: p.secondary })
+        v.decorative()
+        let heading = type_style(mut v, p.ink, 18.0, ui.FACE_SEMIBOLD)
+        v.text("title", title, heading)
+        v.describe_heading()
+        let style = v.style(ui.Style { color: .Some(p.secondary), text_align: .Some(.Center) })
+        v.text_box("hint", note, .Fill, .Hug, style)
+    }
+}
+
+priv fn mode_name(mode: str) -> str {
+    match mode { "provider" => "Provider only", "offline" => "Offline", _ => "unknown" }
+}
+
+priv fn policy_row(mut v: ui.View<Action>, p: Colors, name: str, mode: str) {
+    v.row(name, ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        label(mut v, "agent", name, p.ink, 14.0, ui.FACE_MEDIUM)
+        label(mut v, "policy", mode_name(mode), if mode == "unknown" { p.warning } else { p.ink }, 14.0, ui.FACE_REGULAR)
+    }
+}
+
+priv fn policy(mut v: ui.View<Action>, p: Colors, s: State) {
+    let page = s.browser.page
+    label(mut v, "heading", "Current network policy", p.ink, 16.0, ui.FACE_SEMIBOLD)
+    v.describe_heading()
+    v.col("policies", ui.Box {}) { mut v =>
+        policy_row(mut v, p, "Claude Code", page.claude)
+        separator(mut v, "mid", p, false)
+        policy_row(mut v, p, "Codex", page.codex)
+    }
+    separator(mut v, "end", p, false)
+    v.spacer("break", .Fill, .Fixed(10.0))
+    label(mut v, "pending-heading", "Pending change", p.ink, 16.0, ui.FACE_SEMIBOLD)
+    v.describe_heading()
+    if can_review(s.browser) {
+        let agent = agent_name(page.pending_agent)
+        let mode = mode_name(page.pending_mode)
+        label(mut v, "pending", "Set $agent to $mode.", p.ink, 14.0, ui.FACE_REGULAR)
+        if s.review != 1 { button(mut v, p, "review", "Review Change…", .Review) }
+    } else {
+        label(mut v, "none", "No change is waiting for approval.", p.secondary, 14.0, ui.FACE_REGULAR)
+    }
+    let result = match s.review {
+        1 => "Waiting for authentication…",
+        2 => "The daemon applied the change.",
+        3 => "Change not applied. Review needs a signed app, a current proposal and owner approval.",
+        _ => "",
+    }
+    if !result.is_empty() {
+        label(mut v, "result", result, p.secondary, 13.0, ui.FACE_REGULAR)
+        v.describe_live_polite()
+    }
+}
+
+priv fn detail(mut v: ui.View<Action>, p: Colors, key: str, value: str) {
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        label(mut v, "key", key, p.secondary, 12.0, ui.FACE_MEDIUM)
+        label(mut v, "value", value, if value == "unknown" { p.warning } else { p.ink }, 14.0, ui.FACE_REGULAR)
+    }
+}
+
+priv fn inspect(mut v: ui.View<Action>, p: Colors, b: Browser) {
+    let panel = v.style(ui.Style { bg: .Some(p.panel) })
+    v.scroll("inspector", ui.Box { w: .Fixed(INSPECTOR), h: .Fill, style: panel }) { mut v =>
+        v.col("content", ui.Box { pad: ui.Insets.all(20.0), gap: 15.0 }) { mut v =>
+            v.describe_pane_title("Details")
+            label(mut v, "title", "Details", p.ink, 16.0, ui.FACE_SEMIBOLD)
+            v.describe_heading()
+            if b.section == .Policy {
+                detail(mut v, p, "Provider only", "The daemon allows connections only to named provider hosts.")
+                detail(mut v, p, "Offline", "The proxy denies network requests.")
+                detail(mut v, p, "Confirmation", "Review the proposal with Touch ID or your password.")
+            } else if b.session.id != 0 {
+                let r = b.session
+                detail(mut v, p, "Session", "${agent_name(r.agent)}  ·  #${r.id}")
+                detail(mut v, p, "Project", known(r.project))
+                if b.section == .Sessions {
+                    detail(mut v, p, "Started (UTC)", timestamp(r.started))
+                    detail(mut v, p, "State", known(r.state))
+                    detail(mut v, p, "Mode", known(r.containment))
+                    button(mut v, p, "activity", "View Activity", .Go(.Activity))
+                } else if b.selected < b.page.events.len() {
+                    let e = b.page.events[b.selected]
+                    detail(mut v, p, "Event", "#${e.id}")
+                    detail(mut v, p, "Time (UTC)", timestamp(e.time))
+                    detail(mut v, p, "Host", known(e.host))
+                    detail(mut v, p, "Method", known(e.method))
+                    detail(mut v, p, "Decision", known(e.decision))
+                    detail(mut v, p, "Source", known(e.source))
+                }
+                if r.containment == "uncontained" {
+                    detail(mut v, p, "Uncontained", "No sandbox or network enforcement. Network activity is unknown.")
+                } else {
+                    detail(mut v, p, "DNS coverage", "unknown")
+                    detail(mut v, p, "Content and account checks", "unknown")
+                }
+            } else {
+                label(mut v, "none", "Select a session to see its details.", p.secondary, 13.0, ui.FACE_REGULAR)
+            }
+            if b.section == .Policy || b.session.containment == "contained" {
+                separator(mut v, "rule", p, false)
+                detail(mut v, p, "Weaker login", "An agent can read and send its own private-home token.")
+            }
+        }
+    }
+}
+
+priv fn unavailable(mut v: ui.View<Action>, p: Colors, s: State) {
+    v.col("offline", ui.Box { h: .Fill, justify: .Center, gap: 14.0, pad: ui.Insets.all(48.0) }) { mut v =>
+        label(mut v, "title", connection(s.browser), p.ink, 20.0, ui.FACE_SEMIBOLD)
+        v.describe_heading()
+        if s.daemon == 2 || s.update != 0 {
+            label(mut v, "note", "New sessions are paused. Existing sessions can finish.", p.secondary, 14.0, ui.FACE_REGULAR)
+        } else {
+            if s.browser.link == .Lost {
+                label(mut v, "retry", "Reconnecting automatically. The latest data is unknown.", p.secondary, 14.0, ui.FACE_REGULAR)
+            }
+            if !s.command.is_empty() {
+                label(mut v, "hint", "To start the daemon in Terminal, run this command.", p.secondary, 14.0, ui.FACE_REGULAR)
+                label(mut v, "command", s.command, p.ink, 13.0, ui.FACE_MONO)
+                button(mut v, p, "copy", if s.copied { "Copied" } else { "Copy Command" }, .CopyCommand)
+            } else {
+                label(mut v, "path", "The daemon path is invalid. Check the app installation.", p.warning, 14.0, ui.FACE_REGULAR)
+            }
+        }
+    }
+}
+
+priv fn content(mut v: ui.View<Action>, p: Colors, s: State) {
+    let b = s.browser
+    if b.section == .Findings {
+        empty(mut v, p, "flag", "Scanning is not built yet", "There are no scan results. The safety of this project is unknown.")
+    } else if b.link == .Loading {
+        empty(mut v, p, "clock", "Loading…", "Waiting for the daemon.")
+    } else if b.link != .Online {
+        unavailable(mut v, p, s)
+    } else {
+        v.row("body", ui.Box { h: .Fill }) { mut v =>
+            v.col("center", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(20.0) }) { mut v =>
+                if b.section == .Policy { policy(mut v, p, s) } else { table(mut v, p, b) }
+            }
+            separator(mut v, "divider", p, true)
+            inspect(mut v, p, b)
+        }
+    }
+}

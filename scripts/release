@@ -1,0 +1,77 @@
+#!/bin/bash
+# Produce local artifacts only. Publishing is a separate owner action.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+usage() {
+  echo 'usage: scripts/release --dry-run [--built]' >&2
+  echo '       SUPublicEDKey=... scripts/release --identity ID --profile PROFILE --sparkle-account ACCOUNT' >&2
+  exit 2
+}
+dry=false
+identity=''
+profile=''
+account=''
+built=false
+if [[ ${1:-} == --dry-run ]]; then
+  dry=true
+  unset SUPublicEDKey
+  shift
+  if [[ ${1:-} == --built ]]; then built=true; shift; fi
+  [[ $# == 0 ]] || usage
+else
+  while [[ $# -gt 0 ]]; do
+    [[ $# -ge 2 && -n $2 && $2 != -* ]] || usage
+    case "$1" in
+      --identity) identity=$2 ;;
+      --profile) profile=$2 ;;
+      --sparkle-account) account=$2 ;;
+      *) usage ;;
+    esac
+    shift 2
+  done
+  [[ -n $identity && -n $profile && -n $account && -n ${SUPublicEDKey:-} ]] || usage
+  command -v asc >/dev/null
+fi
+if "$built"; then scripts/bundle --built; else scripts/bundle; fi
+app="$PWD/.build/Open Defense.app"
+bin="$app/Contents/MacOS"
+version=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
+[[ $("$bin/open-defense" --version) == "open-defense $version" ]]
+work=$(mktemp -d "$PWD/.build/release.XXXXXXXX")
+dist="$work/artifacts"
+mkdir "$dist"
+prefix="https://github.com/MikeChongCan/open-defense/releases/download/v$version/"
+zip="$dist/Open-Defense-$version-arm64.zip"
+feed="$dist/appcast.xml"
+if ! "$dry"; then
+  scripts/sign-bundle "$app" "$identity"
+  developer='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+  codesign --verify --strict -R="$developer" "$app"
+  ditto -c -k --keepParent --sequesterRsrc "$app" "$work/submission.zip"
+  asc --profile "$profile" notarization submit --file "$work/submission.zip" --wait --timeout 1h
+  asc --profile "$profile" notarization staple --file "$app" --confirm
+  asc --profile "$profile" notarization validate --file "$app"
+  spctl --assess --type execute --verbose "$app"
+fi
+# Archive after stapling. Verify the exact contents that would be downloaded.
+ditto -c -k --keepParent --sequesterRsrc "$app" "$zip"
+ditto -x -k "$zip" "$work/extracted"
+restored="$work/extracted/Open Defense.app"
+codesign --verify --strict "$restored"
+if "$dry"; then
+  feed="$dist/appcast.dry-run.xml"
+  python3 -B packaging/appcast.py preview "$feed" "$zip" "$version" "$prefix"
+  python3 -B tests/bundle.py "$restored"
+  echo "Dry run only. The app is ad-hoc signed and the feed is unsigned."
+else
+  asc --profile "$profile" notarization validate --file "$restored"
+  tools="$PWD/.build/sparkle/bin"
+  "$tools/generate_appcast" --account "$account" --download-url-prefix "$prefix" \
+      --maximum-deltas 0 -o "$feed" "$dist"
+  signature=$(python3 -B packaging/appcast.py verify "$feed" "$zip" "$version" "$prefix")
+  "$tools/sign_update" --account "$account" --verify "$zip" "$signature"
+  "$tools/sign_update" --account "$account" --verify "$feed"
+fi
+(cd "$dist" && shasum -a 256 ./*.zip ./*.xml > SHA256SUMS)
+rm -rf "$work/extracted"
+echo "Artifacts in $dist"

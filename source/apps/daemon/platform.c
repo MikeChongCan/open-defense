@@ -54,3 +54,24 @@ void od_cleanup(void) {
     if (lstat(path, &st) == 0 && S_ISSOCK(st.st_mode) && st.st_uid == geteuid()) unlink(path);
     if (lock_fd >= 0) close(lock_fd);
 }
+
+// A bundled daemon owns only its parent's pipe. Closing the writer requests
+// a drain, even if the desktop crashed. No other client can request shutdown.
+static bool managed, draining;
+
+bool od_manage(void) {
+    struct stat st;
+    if (fstat(STDIN_FILENO, &st) || !S_ISFIFO(st.st_mode) ||
+        fcntl(STDIN_FILENO, F_SETFL, O_NONBLOCK)) return false;
+    managed = true;
+    return true;
+}
+
+bool od_draining(void) {
+    if (managed && !draining) {
+        char byte;
+        ssize_t n = read(STDIN_FILENO, &byte, 1);
+        if (n >= 0 || (errno != EAGAIN && errno != EINTR)) draining = true;
+    }
+    return draining;
+}

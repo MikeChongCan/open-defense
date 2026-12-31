@@ -1,0 +1,28 @@
+namespace od_protocol
+
+/// One bounded reply must fit the control socket's 4096-byte frame, including JSON.
+pub const PAGE_SIZE: u64 = 9
+pub const MAX_ID: u64 = 9223372036854775807
+
+pub fn valid_query(q: Query) -> bool {
+    if q.v != 1 || q.limit == 0 || q.limit > PAGE_SIZE || q.before > MAX_ID || q.session > MAX_ID {
+        return false
+    }
+    match q.section {
+        "sessions" => q.session == 0 && q.filter.is_empty(),
+        "activity" => q.session > 0 && (q.filter == "" || q.filter == "denied" || q.filter == "unknown"),
+        "policy" => q.session == 0 && q.before == 0 && q.filter.is_empty() && q.limit == 1,
+        _ => false,
+    }
+}
+
+/// Escape controls, line separators and bidi controls. Never cut a UTF-8 scalar.
+pub fn visible(raw: str, limit: u64) -> str {
+    let bounded = raw[0..raw.floor_char_boundary(std.num.min(raw.len(), limit))].clone()
+    let safe = std.text.escape_term_hazards(bounded)
+    if safe.len() <= limit && raw.len() <= limit { return safe }
+    let end = safe.floor_char_boundary(std.num.min(limit, safe.len()))
+    let shown = safe[0..end].clone()
+    shown.push("…")
+    shown
+}

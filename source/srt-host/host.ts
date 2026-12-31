@@ -27,11 +27,11 @@ try {
   if (terminal && fstatSync(4).rdev !== statSync(terminal).rdev) throw new Error('Wrong terminal')
   const sandbox = await prepare({ project, home, executable, guard, state, terminal }, [],
     async ({ host, port }) => daemon.ask('connect', host, port),
-    async (_request, info) => {
+    async (request, info) => {
       const target = info?.target
       if (!target || !['http', 'https'].includes(info.scheme) || info.requestTargetIsAmbiguous)
         return { action: 'deny' }
-      const allowed = await daemon.ask(info.scheme, target.host, target.port)
+      const allowed = await daemon.ask(info.scheme, target.host, target.port, 0, request.method)
       return { action: allowed ? 'allow' : 'deny' }
     })
   try {

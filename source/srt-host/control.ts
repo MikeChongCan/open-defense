@@ -32,9 +32,9 @@ export class Control {
     channel.on('close', () => this.close())
   }
 
-  ask(kind: string, host = '', port = 0, code = 0): Promise<boolean> {
+  ask(kind: string, host = '', port = 0, code = 0, method = ''): Promise<boolean> {
     if (this.stopped) return Promise.resolve(false)
-    const question = { v: 1, kind, host, port, code }
+    const question = { v: 1, kind, host, port, code, method }
     return new Promise(resolve => {
       // Session messages are few and sequential. They never wait for requests.
       if (!requests.has(kind) || this.pending.size < active) this.send({ question, resolve })
@@ -48,8 +48,8 @@ export class Control {
     const seq = ++this.sequence
     const timer = setTimeout(() => this.close(), this.timeout)
     this.pending.set(seq, { resolve, timer })
-    const { v, kind, host, port, code } = question
-    this.channel.write(JSON.stringify({ v, seq, kind, host, port, code } satisfies Question) + '\n')
+    const { v, kind, host, port, code, method } = question
+    this.channel.write(JSON.stringify({ v, seq, kind, host, port, code, method } satisfies Question) + '\n')
   }
 
   private receive(data: string) {

@@ -3,6 +3,7 @@ Package {
     entry: "od_cli.main"
     caps: [.Env, .Stdio, .Net, .Fs]
     deps: [
+        Dep { name: "od_updates", allow_ffi: true },
         Dep { name: "od_protocol" }
         Dep { name: "od_ipc", caps: [.Env, .Net] }
     ]

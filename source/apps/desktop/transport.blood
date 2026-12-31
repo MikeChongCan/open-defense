@@ -1,0 +1,71 @@
+namespace od_desktop
+
+/// One request at a time. A window input or timer turn never waits for a
+/// connect, a write or a read. A slow or truncated page is never displayed.
+priv struct Fetch {
+    fd: i32 = -1
+    next: u64 = 0
+    deadline: u64 = 0
+    inbox: std.bytes.Bytes
+}
+
+priv fn disconnect(mut f: Fetch) needs { std.sys.Net } {
+    od_ipc.close(f.fd)
+    f.fd = -1
+    f.next = 0
+    f.inbox.clear()
+}
+
+priv fn connect_page() -> i32 needs { std.sys.Env, std.os.Libc, std.sys.Net, std.sys.Unix } {
+    let dir = od_ipc.directory()
+    if !dir.starts_with("/") { return -1 }
+    try {
+        let socket = std.os.unix_connect_nonblocking(std.path.join(dir, "control.sock"))?
+        if od_ipc.trusted(socket) {
+            std.os.into_raw(move socket)
+        } else {
+            std.sys.Net.close_quiet(move socket)
+            -1
+        }
+    } catch { std.os.Errno { .. } => -1 }
+}
+
+priv fn receive(mut f: Fetch, now: u64) -> Option<od_protocol.Page> needs { std.sys.Net } {
+    if now >= f.deadline || f.inbox.len() >= 4097 { return .Some(od_protocol.Page {}) }
+    let file = std.os.from_raw(f.fd)
+    let remaining = 4097 - f.inbox.len()
+    let n = try {
+        std.sys.Net.recv_upto(file, mut f.inbox, remaining)?
+    } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => std.u64.MAX,
+        std.sys.IoError { .. } => 0,
+    }
+    let _ = std.os.into_raw(move file)
+    if n == std.u64.MAX { return .None }
+    let end = std.bytes.find_byte(f.inbox, 0, f.inbox.len(), '\n')
+    if n != 0 && end == f.inbox.len() && end < 4097 { return .None }
+    if n == 0 || end + 1 != f.inbox.len() { return .Some(od_protocol.Page {}) }
+    let text = std.text.from_utf8_slice(f.inbox.view_of()[0..end]) ?? ""
+    let page = std.json.decode<od_protocol.Page>(text) ?? od_protocol.Page {}
+    if std.json.encode(page) != text { return .Some(od_protocol.Page {}) }
+    .Some(move page)
+}
+
+priv fn refresh(mut b: Browser, mut f: Fetch, now: u64)
+    needs { std.sys.Env, std.os.Libc, std.sys.Unix, std.sys.Net } {
+    if now < f.next { return }
+    if f.fd < 0 {
+        f.fd = connect_page()
+        f.deadline = now + 2000000000
+        if !od_ipc.send(f.fd, std.json.encode(request(b))) {
+            lost(mut b, f.fd >= 0)
+            disconnect(mut f)
+            f.next = now + 1000000000
+            return
+        }
+    }
+    if receive(mut f, now) is .Some(page) {
+        disconnect(mut f)
+        if !accept_page(mut b, move page) { f.next = now + 1000000000 }
+    }
+}

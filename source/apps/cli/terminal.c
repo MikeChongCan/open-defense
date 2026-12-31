@@ -8,15 +8,16 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <sys/socket.h>
 #include <termios.h>
 #include <unistd.h>
 
 // Only the explicit --uncontained command reaches this function. Use the
 // selected program directly. Do not run a shell or forward arbitrary variables.
-void od_plain(const uint8_t *binary, size_t len, const uint8_t *home, size_t n) {
+int32_t od_plain(const uint8_t *binary, size_t len, const uint8_t *home, size_t n) {
     if (!len || len >= PATH_MAX || binary[0] != '/' || !n || n >= PATH_MAX || home[0] != '/' ||
-        memchr(binary, 0, len) || memchr(home, 0, n)) return;
+        memchr(binary, 0, len) || memchr(home, 0, n)) return -1;
     char path[PATH_MAX], env_home[PATH_MAX + 5] = "HOME=";
     memcpy(path, binary, len);
     path[len] = 0;
@@ -25,17 +26,31 @@ void od_plain(const uint8_t *binary, size_t len, const uint8_t *home, size_t n) 
     char *argv[] = {path, NULL};
     char *env[] = {env_home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
                    "LANG=en_US.UTF-8", "TERM=xterm-256color", "SHELL=/bin/sh", NULL};
+    pid_t child = -1;
     posix_spawnattr_t attr;
-    if (posix_spawnattr_init(&attr)) return;
+    if (posix_spawnattr_init(&attr)) return -1;
     posix_spawn_file_actions_t actions;
     if (!posix_spawn_file_actions_init(&actions)) {
-        int err = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETEXEC | POSIX_SPAWN_CLOEXEC_DEFAULT);
+        int err = posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
         for (int i = 0; !err && i < 3; ++i)
             err = posix_spawn_file_actions_addinherit_np(&actions, i);
-        if (!err) posix_spawn(NULL, path, &actions, &attr, argv, env);
+        if (!err && posix_spawn(&child, path, &actions, &attr, argv, env)) child = -1;
         posix_spawn_file_actions_destroy(&actions);
     }
     posix_spawnattr_destroy(&attr);
+    if (child < 0) return -1;
+    // The CLI keeps the lease and observation socket. Only the foreground
+    // agent handles terminal interrupts. Do not give it either descriptor.
+    struct sigaction ignore = {.sa_handler = SIG_IGN}, old_int, old_quit;
+    sigaction(SIGINT, &ignore, &old_int);
+    sigaction(SIGQUIT, &ignore, &old_quit);
+    int status;
+    pid_t done;
+    do { done = waitpid(child, &status, 0); } while (done < 0 && errno == EINTR);
+    sigaction(SIGINT, &old_int, NULL);
+    sigaction(SIGQUIT, &old_quit, NULL);
+    if (done != child) return -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
 static int receive_master(int fd) {
