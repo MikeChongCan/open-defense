@@ -28,7 +28,7 @@ does not start.
 
 ### 2. Observe
 
-Record each network request of a contained agent: time, session, destination, method, path, size and
+Record each network request that the proxy of a contained agent can see: time, session, destination, method, path, size and
 decision. Read HTTPS content where the agent accepts our certificate, and look for secrets and private
 code. Where content cannot be read, say so.
 
@@ -42,8 +42,8 @@ transcript. For example, Codex reviews a Claude Code session.
 
 The app must show these limits to the user. It must not hide them.
 
-- **"All requests" is true only for contained agents.** For an agent that runs outside the sandbox, the
-  app can read its settings and transcripts, but it cannot promise a full network record.
+- **We cannot promise a complete network record.** For a contained agent, the app shows each gap. For an agent
+  that runs outside the sandbox, it can only read settings and transcripts.
 - **The model provider sees what the agent reads.** The sandbox can close files. It cannot make an open
   file private from the model.
 - **An allowed domain is still a way out.** Data can leave through GitHub or through the model API with

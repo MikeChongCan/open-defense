@@ -6,6 +6,11 @@ Open Defense protects a developer's code and secrets from their own coding agent
 **Status: hello world.** The CLI and the desktop window only show "Hello, world!".
 There is no daemon, sandbox, proxy or scanner yet. Nothing here protects anyone yet.
 
+## How we work
+
+Work on the next part in [ROADMAP.md](ROADMAP.md) that is not done. Update its status in the same change. Never
+mark a check as passed if you did not run it. Write what you measured.
+
 ## Commands
 
 Before you write Blood code, read the skill in `.agents/skills/blood/` (`.claude/skills/blood` links to it).
@@ -32,7 +37,7 @@ Write all documents, code, comments, commit messages and UI source text in Engli
 |---|---|
 | agent | A coding agent CLI, for example Claude Code or Codex |
 | session | One run of one agent |
-| contained | The session runs inside the sandbox, and all its traffic goes through our proxy |
+| contained | The sandbox is active, and connections can leave only through our proxy. DNS and unreadable content are reported separately |
 | uncontained | The agent runs normally. We can read its files, but we cannot enforce anything |
 | event | One recorded fact, with its source: `enforced`, `observed` or `unknown` |
 | finding | A problem reported by a rule or a reviewer, with evidence |
@@ -82,8 +87,8 @@ Decided against:
 - **A fork of Secure Agent:** owner decision (2026-12-31). We build our own app in Blood.
 - **Tauri:** owner decision.
 - **Go with NSGo:** one GUI codebase, but the library started in October 2026 and its API is not stable.
-- **Rust as the main language:** safer today, but it usually brings many more third-party packages. Rust
-  libraries are welcome through FFI. Rust is the fallback if Blood fails the checks below.
+- **Rust as the main language:** owner decision. The CLI, daemon and desktop app stay in Blood. If a proof
+  fails, change the design. Rust libraries are welcome through FFI.
 - **Bun for the helper:** the srt README says uploads to a stalled server are buffered without limit
   under Bun, and tells users to use Node for large uploads.
 - **Our own sandbox:** too much security code to maintain. If srt fails the escape test and cannot be
@@ -99,8 +104,10 @@ CLI ─────────┘                  │                         
 ```
 
 - **daemon:** policy, decisions, storage, scanners, peer review. It starts one `srt-host` per session.
+- **scanner:** parses hostile files in its own OS sandbox, without network or write access.
 - **srt-host:** starts the sandbox and the proxy, and asks the daemon about each request. It holds no
-  policy. One per session, because srt's `SandboxManager` keeps its state at module level.
+  policy. Its certificate key stays in memory. The daemon ends all processes of a session when it stops. One per
+  session, because srt's `SandboxManager` keeps its state at module level.
 - **CLI and app:** clients only. No policy and no direct database access. For an interactive session, the
   client relays a private pseudo-terminal, so the agent never gets the user's own terminal.
 
@@ -135,8 +142,10 @@ A change that breaks one of these rules is a bug, even if all tests pass.
 1. **Fail closed.** If the daemon, the helper or a decision is missing, deny. Never start an agent
    without the sandbox when the user asked for a contained session.
 2. **A contained agent cannot reach its guard.** It must not be able to write our binaries, helper,
-   settings or database, read the certificate key, or connect to the daemon socket. An uncontained agent
-   runs as the user and can drive the CLI, so policy changes need confirmation in the desktop app.
+   settings or database, read the certificate key, or connect to the daemon socket. The agent must
+   not inherit an open file or socket from `srt-host`. An uncontained agent runs as the user and can use the
+   CLI and the socket, so a policy change needs confirmation in the desktop app: the daemon checks the code
+   signature of the app, and the user confirms with Touch ID or the password.
 3. **Deny reads first.** srt allows all reads by default. Deny `/`, then allow the project, the system
    toolchain and the agent's private home. Denying only the user's home leaves other volumes open.
 4. **Give each agent a private home.** It holds the agent's own login, state and transcripts. The user's
@@ -149,7 +158,8 @@ A change that breaks one of these rules is a bug, even if all tests pass.
 9. **All scanned text is hostile.** Never run it, never follow it, and never start an MCP server to scan
    it. Escape it in the UI.
 10. **Peer review needs clear consent.** Redact first and show the data that will be sent. The reviewer
-    runs contained, without tools, can reach only its model API, and returns data that matches a schema.
+    runs contained in an empty folder with a clean profile, without tools, can reach only its model API, and
+    returns data that matches a schema.
     Its findings never change policy.
 11. **State what is unknown.** If content or a process cannot be seen, record `unknown`. Never show it
     as safe.
