@@ -12,7 +12,7 @@ Mark a part as done only when each check in "Done when" passes on a real Mac.
 
 | # | Part | Needs | Status |
 |---|---|---|---|
-| 0 | Workspace, CLI, desktop hello world and CI | - | Both clients build locally. CI run pending. Desktop window needs QA Mac. |
+| 0 | Workspace, CLI, desktop hello world and CI | - | Clean Apple silicon build passed locally. All six tests and both clients passed. See the PR checks for hosted CI. Desktop window needs QA Mac. |
 | 1 | Proof that the design works | 0 | not started |
 | 2 | Sandbox helper (`srt-host`) | 1 | not started |
 | 3 | Daemon | 2 | not started |
