@@ -187,12 +187,19 @@ Git outside the sandbox runs programs that a repository's settings name. Do not 
 A list always misses one. A contained agent cannot commit, and the user commits outside. Do not weaken
 this rule to make commits work.
 
-- Deny every `.git` and `HEAD` by name, at any depth, in the project and in the private home. A folder is
+- Deny every `.git` by name, at any depth, in the project and in the private home. `extendProfile` denies each
+  `HEAD`, but an existing folder with that name, for example `components/Head`, stays writable. A folder is
   a repository for git only if it has one of these. A repository built in the home could be moved.
 - APFS ignores letter case and also folds some other letters. `.huſky` opens `.husky`. Seatbelt compares
   bytes. `names.mjs` makes a rule for each spelling.
-- `git.mjs` finds the real folder and common folder of each repository, `core.hooksPath` and included settings
-  files. It runs `git config --list` from `/`, which only parses files. If it cannot read them, no agent starts.
+- One rule covers each path that git or an agent loads: protect every link on the way, each part that does not
+  exist yet, and the final target. A folder includes its contents, and the links in it are followed in the same
+  way. srt also pins the parent folders of a rule. `Protection` in `links.mjs` does this. Do not add a second method.
+- `git.mjs` gives it the folder and common folder of each repository, `core.hooksPath`, each settings file that git can
+  include (also if an `includeIf` is not active now), and the agent files. It starts from the project and from the
+  repositories that contain it. It runs `git config --list` from `/`, which only parses files. If something cannot be
+  read or resolved, no agent starts, and the user sees the reason.
+- The scan reads each folder of the project, in parallel. It has 9 seconds. A larger project does not start.
 - `clonefile` on a folder copies a `.git` without a check on the names in it. srt has no setting for this.
   `extendProfile` in `sandbox.mjs` adds a deny rule. A program that needs folder clones must copy files.
 - Other files that run later stay writable, for example package scripts, a Makefile, CI files, and a filter or
@@ -231,9 +238,9 @@ Never inject over plaintext. Never put a credential in argv, a log or SQLite.
   weaker login in the Codex private home.
 - The fallback is a fresh, separate login in the agent's own private home.
   Label it **Weaker login** in the UI. The agent can read and send its own token.
-  Never import an existing profile. The helper copies only the login file between the project homes of
-  one agent. A project can therefore replace the login for the others. Two sessions that refresh a login at the
-  same time can invalidate one of the copies.
+  Never import an existing profile. Never share this login between projects. A hostile project could replace the
+  login of another one and receive its traffic. The user signs in once for each project until the masked
+  Keychain login works.
 
 Only the loopback proof currently supplies a masked value. It generates fake
 data. The signed credential store and acceptance by the two CLIs are unverified.

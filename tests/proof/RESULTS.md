@@ -69,11 +69,24 @@ Earlier versions of the roadmap and the QA checklist said that the private PTY p
 | Git settings and pointers in the project | Git outside ran the agent's marker program in 16 of 17 tests | 0 of 17. Each control without a sandbox ran it |
 | Terminal control | `tcsetattr` and `stty` failed, `/dev/tty` did not open, Ctrl-C did not end the agent | Raw mode, `/dev/tty`, Ctrl-C and resize work. A second PTY of the test stays closed |
 | 200 parallel requests | The session ended with code 125 and no reason | 200 refusals, 200 stored facts, exit 0 |
-| Private home | Project A could write settings files in a home that all projects shared | Settings cannot be written. Project B sees only the login |
-| Crash in the first start | Each later start failed | The daemon starts after SIGKILL at three points |
+| Private home | Project A could write settings files in a home that all projects shared | Settings cannot be written. Project B sees nothing of project A |
+| Crash in the first start | Each later start failed | The daemon starts after SIGKILL at four points |
 
-These results cover only the cases in the tests. A second review on the same day ran a hook outside the sandbox when the
-hook, or the hooks folder, was a symbolic link to a file in the project. That case is open.
+These results cover only the cases in the tests. A second review on the same day found gaps in these fixes. The new tests
+ran against that earlier build first. Those for the gaps failed there and pass now.
+
+| Gap in the first fixes | Before | After |
+|---|---|---|
+| Link from a git hook, hooks folder or settings file into the project | Git outside ran the marker in all 9 tests of this type | 0 of 9. Each control ran it |
+| Link from an agent file with another name | The planted text was readable in 5 of 9 link types, and from a folder above the project | 0 of 9 |
+| Shared login file | A login of project B was present in project A | Each project has only its own login |
+| `AGENTS.override.md` and plugin folders in the project | Writable | Not writable |
+| Project path with `file-clone` | No start | Starts. A folder named `Head` stays writable |
+| 100,000 folders | 10.8 s in the review | 2.7 s and 2.8 s for the complete start, with a load average above 100 |
+| Database truncated to zero bytes | The daemon started with the default policy | Refused with a reason, file unchanged |
+
+1,000 nested repositories started in 2.2 s and 1.9 s. The file names for Claude Code and Codex come from their public
+documents and source on 2026-12-31. The real agents were not run.
 
 Two more facts came from this work:
 
@@ -82,8 +95,7 @@ Two more facts came from this work:
 - With a controlling terminal, the exit of the helper waits for unread terminal output. An intermediate version of this fix stopped
   answering while a client was stopped. The daemon now collects the helper later and answers other clients.
 
-Not measured: real agents with the read-only settings, vendor names for state files, two sessions that
-refresh one login at the same time, and tools that need folder clones.
+Not measured: real agents with the read-only settings, vendor names for state files, and tools that need folder clones.
 
 ## Keychain and file checks
 

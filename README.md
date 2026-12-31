@@ -11,18 +11,20 @@ written in [Blood](https://github.com/anomalyco/blood).
 
 ## Limits of this build
 
-- **Known escape: git hooks that are symbolic links.** If a hook or a hooks folder links to a file in the project,
-  the agent can change that file, and git runs it outside the sandbox on your next commit. Settings and skills
-  that are links have the same problem. A fix is in progress.
-- **The login file is shared between projects.** A hostile project can replace the login that your other projects use.
 - **A contained agent cannot commit.** Each `.git` file or folder in the project is read-only for it, and it
   cannot create a repository. Read the diff, then commit outside the sandbox.
 - **Read the diff before you run anything.** The agent can still change files that run later, for example
   package scripts, a Makefile, CI files, and programs that your git settings name.
 - A contained agent cannot create a file or folder with the name `HEAD`, in any letter case, because git treats
-  a folder with that file as a repository. It also cannot clone a whole folder with `clonefile`.
+  a folder with that file as a repository. An existing folder with that name stays writable. The agent also
+  cannot clone a whole folder with `clonefile`.
+- If a git hook, a git settings file or an agent settings file is a link into the project, its target is read-only
+  too. The session does not start if such a link cannot be resolved or leads to the whole project.
+- Other files that an instruction file imports, for example with `@docs/rules.md`, stay writable. The same is true for
+  programs that a hook starts.
 - Agent settings, hooks, skills, plugins and MCP servers in the private home are read-only. Each project has its
-  own private home. Only the login file is copied between projects. The real agents are not yet tested with this.
+  own private home and its own login, so you sign in once for each project. The real agents are not yet tested
+  with this.
 
 [VISION.md](VISION.md#honest-limits) lists the limits of the design.
 
