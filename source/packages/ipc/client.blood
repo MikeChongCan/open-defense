@@ -1,0 +1,91 @@
+namespace od_ipc
+
+pub fn directory() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("OD_STATE") is .Some(path) { return path }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.starts_with("/") { std.path.join(home, ".open-defense") } else { "" }
+}
+
+pub fn same_user(peer: Option<u32>, owner: Option<u32>) -> bool {
+    let .Some(id) = owner else { return false }
+    peer == .Some(id)
+}
+
+pub fn trusted(fd: std.os.Fd) -> bool needs { std.sys.Unix } {
+    let user: Option<u32> = try {
+        .Some(std.sys.Unix.peer(fd)?.uid())
+    } catch { std.sys.IoError { .. } => .None }
+    same_user(user, std.os.current_euid())
+}
+
+pub fn connect() -> i32 needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
+    let dir = directory()
+    if !dir.starts_with("/") { return -1 }
+    try {
+        let socket = std.sys.Unix.connect(std.path.join(dir, "control.sock"))?
+        if !trusted(socket) {
+            std.sys.Net.close_quiet(move socket)
+            -1
+        } else {
+            std.os.into_raw(move socket)
+        }
+    } catch { std.sys.IoError { .. } => -1 }
+}
+
+pub fn close(fd: i32) needs { std.sys.Net } {
+    if fd >= 0 {
+        let file = std.os.from_raw(fd)
+        std.sys.Net.close_quiet(move file)
+    }
+}
+
+pub fn send(fd: i32, json: str) -> bool needs { std.sys.Net } {
+    if fd < 0 || json.len() > 4096 || json.contains("\n") { return false }
+    let file = std.os.from_raw(fd)
+    let ok = try {
+        std.sys.Net.send(file, "$json\n")?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    let _ = std.os.into_raw(move file)
+    ok
+}
+
+// Do not read past the reply. The next byte can carry a PTY via SCM_RIGHTS.
+priv fn receive(file: std.os.Fd) -> od_protocol.Reply needs { std.sys.Net } fails { std.sys.IoError } {
+    let unavailable = od_protocol.Reply { status: "unavailable", code: 125 }
+    let inbox = std.bytes.Bytes.with_capacity(512)
+    while inbox.len() < 512 {
+        if std.sys.Net.recv_upto(file, mut inbox, 1)? != 1 { return unavailable }
+        if inbox.view_of()[inbox.len() - 1] == '\n' {
+            let reply = std.json.decode_bytes<od_protocol.Reply>(inbox.view_of()) ?? unavailable
+            if reply.v == 1 { return reply }
+            return unavailable
+        }
+    }
+    unavailable
+}
+
+pub fn request(fd: i32, command: od_protocol.Command) -> od_protocol.Reply needs { std.sys.Net } {
+    let unavailable = od_protocol.Reply { status: "unavailable", code: 125 }
+    if !send(fd, std.json.encode(command)) { return unavailable }
+    response(fd)
+}
+
+pub fn response(fd: i32) -> od_protocol.Reply needs { std.sys.Net } {
+    let file = std.os.from_raw(fd)
+    let result = receive(file) ?? od_protocol.Reply { status: "unavailable", code: 125 }
+    let _ = std.os.into_raw(move file)
+    result
+}
+
+/// Only the daemon or the explicitly uncontained CLI resolves the agent program.
+pub fn agent_path(agent: i32) -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if agent == 1 {
+        return std.sys.Env.var("OD_CLAUDE") ?? std.path.join(home, ".local/bin/claude")
+    }
+    if agent == 2 {
+        return std.sys.Env.var("OD_CODEX") ?? "/opt/homebrew/bin/codex"
+    }
+    ""
+}

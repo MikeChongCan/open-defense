@@ -15,7 +15,7 @@ Mark a part as done only when each check in "Done when" passes on a real Mac.
 | 0 | Workspace, CLI, desktop hello world and CI | - | Both clients build locally. GitHub billing blocked CI. Window needs QA Mac. |
 | 1 | Proof that the design works | 0 | [In progress](tests/proof/RESULTS.md). Blood load and HTTPS stream running. WebSocket refused. Sign-in needs owner. VoiceOver needs QA Mac. |
 | 2 | Sandbox helper (`srt-host`) | 1 | Bundled runtime, in-memory CA, decision timeout and daemon disconnect tested. Descriptor and helper-death checks pending. |
-| 3 | Daemon | 2 | SQLite transactions and reopening interrupted sessions tested. Daemon integration pending. |
+| 3 | Daemon | 2 | Local socket, restart, fixed SQLite metadata and one-use approval tests passed. Login-job artifact only. Signed acceptance and Touch ID need QA Mac. |
 | 4 | Contain: run an agent in the sandbox | 2, 3 | not started |
 | 5 | Observe: record and control requests | 3, 4 | not started |
 | 6 | Scan: MCP, skills, plugins, hooks, transcripts | 3 | not started |

@@ -1,7 +1,31 @@
-/// The Open Defense desktop proof window.
+/// Run the standalone approval flow or show the synthetic accessibility proof.
 namespace od_desktop
 
-pub fn main() -> u8 {
+priv extern service Owner {
+    fn confirm(agent: i32, mode: i32) -> bool = "od_confirm"
+}
+
+priv fn review() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Unix, Owner } {
+    let fd = od_ipc.connect()
+    if fd < 0 { return 1 }
+    defer od_ipc.close(fd)
+    let pending = od_ipc.request(fd, od_protocol.Command { op: "review" })
+    if pending.status != "pending" || pending.ticket.len() != 32 { return 1 }
+    let agent = od_protocol.agent_id(pending.agent)
+    let mode = od_protocol.mode_id(pending.mode)
+    if agent == 0 || mode < 0 || !Owner.confirm(agent, mode) { return 1 }
+    let reply = od_ipc.request(fd, od_protocol.Command {
+        op: "confirm", agent: pending.agent.clone(), mode: pending.mode.clone(), ticket: pending.ticket.clone(),
+    })
+    if reply.status == "applied" { 0 } else { 1 }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Unix } {
+    let args = std.os.args()
+    if !args.is_empty() {
+        if args.len() != 1 || args[0] != "--review" { return 2 }
+        return provide { Owner } { review() }
+    }
     provide { ui.WindowHost } {
         ui.app.run("Open Defense VoiceOver proof", 560.0, 520.0, proof_state(), proof_draw, proof_on)
     }

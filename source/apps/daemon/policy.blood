@@ -1,0 +1,56 @@
+namespace od_daemon
+
+priv const EXPIRY: u64 = 180000000000
+
+/// A proposal is not authority. Only a verified desktop connection gets a ticket.
+/// Restarting the daemon drops all proposals and outstanding tickets.
+priv struct Pending {
+    agent: str = ""
+    mode: str = ""
+    revision: i64 = -1
+    until: u64 = 0
+    owner: u64 = 0
+    ticket: str = ""
+}
+
+priv fn propose(mut pending: Pending, cmd: od_protocol.Command, revision: i64, now: u64) -> bool {
+    if cmd.op != "propose" || cmd.v != 1 || od_protocol.agent_id(cmd.agent) == 0 ||
+        od_protocol.mode_id(cmd.mode) < 0 || !cmd.project.is_empty() || !cmd.ticket.is_empty() ||
+        revision < 0 {
+        return false
+    }
+    pending = Pending { agent: cmd.agent.clone(), mode: cmd.mode.clone(), revision, until: now + EXPIRY }
+    true
+}
+
+priv fn claim(mut pending: Pending, peer: u64, desktop: bool, ticket: str, now: u64) -> bool {
+    if !desktop || peer == 0 || pending.owner != 0 || ticket.len() != 32 || now >= pending.until {
+        return false
+    }
+    pending.owner = peer
+    pending.ticket = ticket.clone()
+    true
+}
+
+priv fn consume(mut pending: Pending, cmd: od_protocol.Command, peer: u64, desktop: bool,
+                revision: i64, now: u64) -> bool {
+    if !desktop || peer == 0 || pending.owner != peer { return false }
+    let exact = cmd.v == 1 && cmd.op == "confirm" && cmd.agent == pending.agent &&
+        cmd.mode == pending.mode && cmd.project.is_empty() && cmd.ticket == pending.ticket &&
+        !cmd.ticket.is_empty() && now < pending.until && revision == pending.revision
+    pending = Pending {}
+    exact
+}
+
+priv fn provider(agent: i32, host: str) -> bool {
+    if agent == 1 {
+        return host == "api.anthropic.com" || host == "claude.ai" ||
+            host == "console.anthropic.com" || host == "platform.claude.com"
+    }
+    agent == 2 && (host == "api.openai.com" || host == "auth.openai.com" || host == "chatgpt.com")
+}
+
+priv fn permitted(agent: i32, mode: i32, q: od_protocol.Question) -> bool {
+    q.v == 1 && mode == 1 && (q.kind == "connect" || q.kind == "https") &&
+        q.port == 443 && q.code == 0 && provider(agent, q.host)
+}

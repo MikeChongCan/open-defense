@@ -29,11 +29,15 @@ jobs:
       - run: blood check --frozen
       - run: blood lint --frozen
       - run: blood test --frozen
-      - name: Build clients
+      - name: Build clients and daemon
         run: |
           mkdir -p .build
           blood build od_cli.main --frozen -o .build/open-defense
           blood build od_desktop.main --frozen -o .build/open-defense-desktop
+          blood build od_daemon.main --frozen -o .build/open-defense-daemon
+          scripts/login-plist
+      - name: Test the local daemon
+        run: python3 -B -m unittest discover -s tests -p 'test_daemon.py' -v
       - name: Build the pinned helper and check the wire schema
         run: |
           source/srt-host/build.sh
