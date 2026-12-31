@@ -85,7 +85,8 @@ pub fn agent_path(agent: i32) -> str needs { std.sys.Env } {
         return std.sys.Env.var("OD_CLAUDE") ?? std.path.join(home, ".local/bin/claude")
     }
     if agent == 2 {
-        return std.sys.Env.var("OD_CODEX") ?? "/opt/homebrew/bin/codex"
+        let vendor = ".bun/install/global/node_modules/@openai/codex-darwin-arm64/vendor"
+        return std.sys.Env.var("OD_CODEX") ?? std.path.join(home, "$vendor/aarch64-apple-darwin/bin/codex")
     }
     ""
 }

@@ -11,9 +11,9 @@ daemon="$PWD/.build/open-defense-daemon"
   exit 2
 }
 claude=${OD_CLAUDE:-"$HOME/.local/bin/claude"}
-codex=${OD_CODEX:-"$HOME/.bun/install/global/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/codex/codex"}
+codex=${OD_CODEX:-"$HOME/.bun/install/global/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex"}
 for binary in "$claude" "$codex"; do
-  if [[ ! -x $binary ]] || ! /usr/bin/file -Lb "$binary" | grep -q 'Mach-O'; then
+  if [[ $binary != /* || ! -x $binary ]] || ! /usr/bin/file -Lb "$binary" | grep -q 'Mach-O'; then
     echo 'Set OD_CLAUDE and OD_CODEX to the absolute paths of both native agent binaries.' >&2
     exit 2
   fi
@@ -30,7 +30,7 @@ function cleanup_proof() {
 trap cleanup_proof EXIT
 trap 'exit 130' INT TERM
 mkdir "$root/state" "$root/claude" "$root/codex"
-function clean() {
+function proof_client() {
   env -i PATH=/usr/bin:/bin HOME="$root" OD_STATE="$root/state" "$@"
 }
 env -i PATH=/usr/bin:/bin HOME="$root" OD_STATE="$root/state" \
@@ -41,16 +41,17 @@ for ((i=0; i<100; i++)); do
   kill -0 "$pid"
   sleep 0.05
 done
-clean "$cli" status
+proof_client "$cli" status
 for agent in claude codex; do
   echo "Sign in to $agent manually. Keep the same policy for the task."
   echo 'Ask it to create result.txt containing only the text OD-PROOF. Then exit.'
   echo 'If sign-in needs an external browser, use the manual URL option.'
-  (cd "$root/$agent" && clean "$cli" run "$agent")
-  [[ -f $root/$agent/result.txt && ! -L $root/$agent/result.txt ]] &&
-    [[ $(cat "$root/$agent/result.txt") == OD-PROOF ]] || {
-      echo "Task output missing or incorrect for $agent." >&2
-      exit 1
-    }
+  (cd "$root/$agent" && proof_client "$cli" run "$agent")
+  result="$root/$agent/result.txt"
+  if [[ ! -f $result || -L $result ]] ||
+     ! { printf 'OD-PROOF\n' | cmp -s - "$result" || printf 'OD-PROOF' | cmp -s - "$result"; }; then
+    echo "Task output missing or incorrect for $agent." >&2
+    exit 1
+  fi
   echo "Task output matched for $agent. Network coverage is checked separately."
 done
