@@ -1,0 +1,6 @@
+/// The local client transport. No policy or storage access.
+Package {
+    name: "od_ipc"
+    caps: [.Env, .Net]
+    deps: [Dep { name: "od_protocol" }]
+}

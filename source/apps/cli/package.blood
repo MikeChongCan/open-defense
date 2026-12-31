@@ -1,6 +1,13 @@
-/// Command line client.
 Package {
     name: "od_cli"
     entry: "od_cli.main"
-    caps: [.Env, .Stdio]
+    caps: [.Env, .Stdio, .Net, .Fs]
+    deps: [
+        Dep { name: "od_protocol" }
+        Dep { name: "od_ipc", caps: [.Env, .Net] }
+    ]
+    ffi: Ffi {
+        symbols: ["od_relay", "od_plain", "getcwd"]
+        macos: Link { c_sources: ["terminal.c"] }
+    }
 }

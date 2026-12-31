@@ -1,0 +1,11 @@
+{
+  "name": "open-defense-srt-host",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "version": "0.0.1",
+  "engines": { "node": "24.24.0" },
+  "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.84"
+  }
+}

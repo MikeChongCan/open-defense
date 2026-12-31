@@ -1,0 +1,18 @@
+namespace od_store
+
+/// The daemon owns the database and calls this service from one thread.
+pub extern service Store {
+    /// Open a database in the daemon's private state folder. The path must be absolute.
+    fn open(path: [u8]) -> bool = "od_store_open"
+    fn close() = "od_store_close"
+    /// Agent 1 is Claude Code. Agent 2 is Codex. Mode 0 is offline and mode 1 is provider-only.
+    fn policy(agent: i32) -> i32 = "od_store_policy"
+    fn revision() -> i64 = "od_store_revision"
+    /// Apply a confirmed change if its expected revision is still current.
+    fn confirm(agent: i32, mode: i32, expected: i64) -> bool = "od_store_confirm"
+    /// Return the session ID or -1 on error.
+    fn begin(agent: i32) -> i64 = "od_store_begin"
+    /// Record a decision. Kind 1 is connect, 2 is HTTPS and 3 is HTTP.
+    fn fact(session: i64, kind: i32, allowed: bool) -> bool = "od_store_fact"
+    fn end_session(session: i64, code: i32) -> bool = "od_store_end_session"
+}

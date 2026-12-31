@@ -2,8 +2,18 @@
 Package {
     name: "od_desktop"
     entry: "od_desktop.main"
-    caps: []
+    caps: [.Env, .Net]
+    ffi: Ffi {
+        symbols: ["od_confirm"]
+        macos: Link {
+            c_sources: ["confirm.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AppKit", "LocalAuthentication"]
+        }
+    }
     deps: [
+        Dep { name: "od_protocol" },
+        Dep { name: "od_ipc", caps: [.Env, .Net] },
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
         Dep { name: "ui.app", source: .Blood, allow_ffi: true },
     ]

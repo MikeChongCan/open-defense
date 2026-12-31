@@ -3,13 +3,17 @@
 Open Defense protects a developer's code and secrets from their own coding agents. Read
 [VISION.md](VISION.md) for the product, its limits and the scope of the first release.
 
-**Status: hello world.** The CLI and the desktop window only show "Hello, world!".
-There is no daemon, sandbox, proxy or scanner yet. Nothing here protects anyone yet.
+**Experimental build.** See [ROADMAP.md](ROADMAP.md). The desktop proof uses synthetic events.
+Do not use this build to protect real data.
 
 ## How we work
 
 Work on the next part in [ROADMAP.md](ROADMAP.md) that is not done. Update its status in the same change. Never
 mark a check as passed if you did not run it. Write what you measured.
+
+A code file has at most 350 lines. Split a longer file by responsibility.
+This rule includes tests, shell scripts and workflows. It excludes `.agents/`,
+lockfiles, generated files and Markdown. Run `scripts/check-file-size` before a commit.
 
 ## Commands
 
@@ -17,12 +21,18 @@ Before you write Blood code, read the skill in `.agents/skills/blood/` (`.claude
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
-blood pkg fetch                                      # first time only
-blood check && blood lint && blood test              # run before each commit
-blood build od_cli.main -o .build/open-defense
-blood build od_desktop.main -o .build/open-defense-desktop
-.build/open-defense                                  # prints: Hello, world!
+scripts/check-file-size
+scripts/build                  # fetch, check, lint, test and build the three binaries and helper
+scripts/test-core              # synthetic sessions and local proxy proofs
+.build/open-defense --help
 ```
+
+Run `blood check --frozen && blood lint --frozen && blood test --frozen` before
+each commit. Run `.build/srt-host/node source/packages/protocol/generate.mjs`
+after a change to `schema.json`. CI checks that the generated files match.
+The build generates a launchd property list in `.build/`. It does not install
+or register a login job. See [the proof results](tests/proof/RESULTS.md)
+and [the containment and QA checks](tests/escape/README.md).
 
 `workspace.blood` pins the compiler. The skill is a copy of `share/skill` from that toolchain, plus the MIT license file.
 Replace it when you change the compiler version. Do not edit it by hand.
@@ -80,7 +90,9 @@ Rules for Blood:
 - Pin the exact version and its SHA-256 (`Ffi.archives`), or build it from source with a lockfile.
 - Put each library in its own Blood package, so that only that package has `ffi`.
 - If it reads hostile input, run it in the scanner process, not in the daemon.
-- Record the library, version, license and reason in this section when you add it. None is in use yet.
+- Record the library, version, license and reason in this section when you add it. The daemon links macOS system SQLite through `od_store` (3.54.0 on the proof Mac,
+  public domain). Apple supplies the system version. It is used for durable transactions,
+  fixed policy and event metadata, and crash recovery. No SQLite archive is bundled.
 
 Decided against:
 
@@ -118,7 +130,13 @@ Define all messages in one schema. Generate the Blood and TypeScript types from 
 ```text
 source/apps/cli/           od_cli: command line client
 source/apps/desktop/       od_desktop: desktop client
+source/apps/daemon/        od_daemon: policy, sessions, single writer
+source/packages/ipc/       od_ipc: Unix socket client
+source/packages/store/     od_store: system SQLite
 source/packages/protocol/  od_protocol: shared types, no host access
+source/srt-host/           Node helper, exact versions and a lockfile
+tests/escape/              synthetic contained programs
+tests/proof/               design tests and results
 .agents/skills/            skills for coding agents
 ```
 
@@ -128,10 +146,7 @@ packages in both folders. Package names start with `od_`.
 Planned. Create each folder together with its first working code:
 
 ```text
-source/apps/daemon/        policy, sessions, storage
 source/apps/scanner/       hostile file parsers, run as a separate process
-source/srt-host/           Node helper, exact versions and a lockfile
-tests/escape/              sandbox escape tests
 tests/fixtures/            planted skills, hooks, MCP settings and transcripts
 ```
 
@@ -148,8 +163,8 @@ A change that breaks one of these rules is a bug, even if all tests pass.
    signature of the app, and the user confirms with Touch ID or the password.
 3. **Deny reads first.** srt allows all reads by default. Deny `/`, then allow the project, the system
    toolchain and the agent's private home. Denying only the user's home leaves other volumes open.
-4. **Give each agent a private home.** It holds the agent's own login, state and transcripts. The user's
-   real agent settings are never writable from the sandbox.
+4. **Give each agent a private home.** It holds state and transcripts. Only the weaker login
+   stores a credential there. Never expose the user's login Keychain or writable agent settings.
 5. **Protect files that run later.** In the project, deny writes to `.git/hooks`, `.git/config`, and
    hook, skill and MCP files. srt protects some of these, but not all.
 6. **Give a clean environment.** Pass only named variables. Never pass the full host environment.
@@ -164,6 +179,40 @@ A change that breaks one of these rules is a bug, even if all tests pass.
 11. **State what is unknown.** If content or a process cannot be seen, record `unknown`. Never show it
     as safe.
 
+## Logins and the Keychain
+
+Never give a contained agent the user's login Keychain. srt 0.0.84 always allows
+the Keychain services. It cannot select which items an agent can read. Deny
+`~/Library/Keychains` in the account home and the private home. Resolve the
+account home through the OS because the helper runs with a different `HOME`.
+Test the login and data-protection Keychains separately with disposable markers.
+A separate Keychain file per agent still exposes its token and does not cover the
+data-protection Keychain.
+
+The preferred design keeps one Keychain item per agent outside the sandbox.
+Only the signed daemon can read it. Give the agent a placeholder through
+`credentials.envVars` with `mode: "mask"`. Require `tlsTerminate` and one
+exact API host in `injectHosts`. The proxy replaces the placeholder only there.
+Never inject over plaintext. Never put a credential in argv, a log or SQLite.
+
+- For Claude Code, the owner creates a token with `claude setup-token`.
+  Prove the CLI accepts a masked `CLAUDE_CODE_OAUTH_TOKEN`.
+- For Codex, check `CODEX_API_KEY` and `OPENAI_API_KEY` separately with `codex exec`.
+  Confirm interactive support independently. If ChatGPT needs a refreshable file, use the
+  weaker login in the Codex private home.
+- The fallback is a fresh, separate login in the agent's own private home.
+  Label it **Weaker login** in the UI. The agent can read and send its own token.
+  Never import an existing profile.
+
+Only the loopback proof currently supplies a masked value. It generates fake
+data. The signed credential store and acceptance by the two CLIs are unverified.
+The current clients label the private-home fallback. Do not put a real token in
+the test harness.
+
+The first release contains command-line agents only. Keep Open Defense's own
+desktop controller outside the sandbox. The srt profile denies WindowServer and
+an Electron app's sandbox cannot start inside it.
+
 ## Facts about srt
 
 From the [srt README](https://github.com/anthropics/sandbox-runtime) and issues, version 0.0.84,
@@ -172,6 +221,12 @@ srt or macOS update.
 
 - HTTPS content needs `network.tlsTerminate`, which is experimental. `network.filterRequest` then sees
   each request.
+- On the pinned version, supply `generateCa()` output as `caCertPem` and `caKeyPem`
+  directly to the library. The default ephemeral option writes a private key to disk.
+  Recheck this contract on upgrades. The agent receives only the public trust bundle.
+- Use the numeric loopback address for the local proxy. Name lookup can fail under the read policy.
+- srt 0.0.84 refuses WebSocket upgrades before the request filter. Keep them denied.
+  Report the content and account as unknown. Verify HTTPS fallback with each agent.
 - Use `network.refuseOpaqueTunnels` where content must be readable. It also stops SSH through the proxy.
 - `excludeDomains` is for certificate pinning and mTLS. That traffic is allowed or denied by domain only.
 - `srt proxy` has no sandbox. `--control-fd` only updates settings. Neither replaces the library.
@@ -185,9 +240,28 @@ srt or macOS update.
 - `enableWeakerNetworkIsolation` opens a possible leak through `trustd`. Keep it off. Some Go tools will
   then fail to verify certificates.
 - The login Keychain is readable by default, and srt has no setting for the Keychain services
-  ([issue 755](https://github.com/anthropics/sandbox-runtime/issues/755), open). The reported workaround is
-  to deny reads of `~/Library/Keychains`. It is not proven for the data-protection Keychain. The escape
-  test must cover both.
+  ([issue 755](https://github.com/anthropics/sandbox-runtime/issues/755), open). The explicit file deny
+  blocked the planted login marker. The data-protection Keychain remains unverified. The escape
+  test must cover both. A missing entitlement is an unknown result. Use a dedicated,
+  entitled QA build and an isolated Mac account before trusting real agent logins.
+  A missing DNS event is also unknown. Never infer OS denial from a failed lookup.
+- Validate the canonical project before launch. A deny below the project cannot protect
+  a settings directory chosen as the project itself. Reject protected path components.
+  Verify that a public helper file is readable outside and cannot be opened under srt.
+  Check this in the preflight and again immediately before executing the agent.
+
+## Session cleanup
+
+Stop the helper's entire process group before reaping its leader. A clean agent
+exit does not imply that its children have stopped. Check group disappearance
+and each recorded process in synthetic tests. On control loss, the helper must
+stop its own group. On helper loss, the daemon must stop that group. A pending
+session at startup is interrupted. Keep its exit code unknown.
+
+A group signal cannot prove cleanup of descendants that have left the group.
+Darwin marks `NOTE_TRACK` unsupported. Do not use a scan of unrelated process
+names or a stored PID after restart to claim that coverage. This check stays
+open for release.
 
 ## Where agents keep their files
 
@@ -202,7 +276,7 @@ Agents change these paths. Check the current vendor documents before you edit a 
 
 ## Prove these first
 
-The design depends on these points, and none is tested yet.
+See [measured results](tests/proof/RESULTS.md) for the current evidence.
 
 1. Claude Code and Codex can sign in and work while contained, with a private home and without the login
    Keychain. Prove this before all other work.

@@ -1,0 +1,75 @@
+#!/bin/bash
+# The owner runs this interactively in a disposable macOS login.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+umask 077
+[[ -t 0 && -t 1 ]] || { echo 'Use an interactive terminal.' >&2; exit 2; }
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --transport-only ) ]]; then
+  echo 'Usage: tests/proof/owner [--transport-only]' >&2
+  exit 2
+fi
+cli="$PWD/.build/open-defense"
+daemon="$PWD/.build/open-defense-daemon"
+[[ -x $cli && -x $daemon && -x .build/srt-host/node ]] || {
+  echo 'Run scripts/build first.' >&2
+  exit 2
+}
+claude=${OD_CLAUDE:-"$HOME/.local/bin/claude"}
+codex=${OD_CODEX:-"$HOME/.bun/install/global/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex"}
+for binary in "$claude" "$codex"; do
+  if [[ $binary != /* || ! -x $binary ]] || ! /usr/bin/file -Lb "$binary" | grep -q 'Mach-O'; then
+    echo 'Set OD_CLAUDE and OD_CODEX to the absolute paths of both native agent binaries.' >&2
+    exit 2
+  fi
+done
+echo 'Test each CLI against a local HTTPS service with a fake login. No vendor request is allowed.'
+claude_mask=0
+codex_mask=0
+if tests/proof/run native-login claude "$claude"; then claude_mask=1; fi
+if tests/proof/run native-login codex "$codex"; then codex_mask=1; fi
+if tests/proof/run native-login codex-openai "$codex"; then codex_mask=1; fi
+if [[ $claude_mask -ne 1 || $codex_mask -ne 1 ]]; then
+  echo 'Masked transport incomplete. Keep the failed candidate unknown.' >&2
+  if [[ $# -eq 1 ]]; then exit 2; fi
+fi
+if [[ $# -eq 1 ]]; then exit 0; fi
+root=$(mktemp -d /private/tmp/od-owner.XXXXXXXX)
+pid=
+function cleanup_proof() {
+  if [[ -n $pid ]]; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" || true
+  fi
+  rm -rf -- "$root"
+}
+trap cleanup_proof EXIT
+trap 'exit 130' INT TERM
+mkdir "$root/state" "$root/claude" "$root/codex"
+function proof_client() {
+  env -i PATH=/usr/bin:/bin HOME="$root" OD_STATE="$root/state" "$@"
+}
+env -i PATH=/usr/bin:/bin HOME="$root" OD_STATE="$root/state" \
+  OD_CLAUDE="$claude" OD_CODEX="$codex" "$daemon" </dev/null &
+pid=$!
+for ((i=0; i<100; i++)); do
+  [[ ! -S $root/state/control.sock ]] || break
+  kill -0 "$pid"
+  sleep 0.05
+done
+proof_client "$cli" status
+echo 'Weaker login. Each agent can read and send its private-home token.'
+echo 'Use a disposable QA account. This does not check masked sign-in.'
+for agent in claude codex; do
+  echo "Sign in to $agent manually. Keep the same policy for the task."
+  echo 'Ask it to create result.txt containing only the text OD-PROOF. Then exit.'
+  echo 'If sign-in needs an external browser, use the manual URL option.'
+  (cd "$root/$agent" && proof_client "$cli" run "$agent")
+  result="$root/$agent/result.txt"
+  if [[ ! -f $result || -L $result ]] ||
+     ! { printf 'OD-PROOF\n' | cmp -s - "$result" || printf 'OD-PROOF' | cmp -s - "$result"; }; then
+    echo "Task output missing or incorrect for $agent." >&2
+    exit 1
+  fi
+  echo "Task output matched for $agent. Network coverage is checked separately."
+done
+if [[ $claude_mask -ne 1 || $codex_mask -ne 1 ]]; then exit 2; fi

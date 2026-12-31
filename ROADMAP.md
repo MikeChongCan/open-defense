@@ -12,11 +12,11 @@ Mark a part as done only when each check in "Done when" passes on a real Mac.
 
 | # | Part | Needs | Status |
 |---|---|---|---|
-| 0 | Workspace, CLI, desktop hello world and CI | - | Clean Apple silicon build passed locally. All six tests and both clients passed. See the PR checks for hosted CI. Desktop window needs QA Mac. |
-| 1 | Proof that the design works | 0 | not started |
-| 2 | Sandbox helper (`srt-host`) | 1 | not started |
-| 3 | Daemon | 2 | not started |
-| 4 | Contain: run an agent in the sandbox | 2, 3 | not started |
+| 0 | Workspace, CLI, desktop hello world and CI | - | Clean local builds and hosted macos-15 checks passed on both branches. Window needs QA Mac. |
+| 1 | Proof that the design works | 0 | [In progress](tests/proof/RESULTS.md). Final HTTPS run passed with 1,800/1,800 in order and a 32.90 ms maximum delay. Three fake login variables passed the loopback test. Blood load running. WebSocket refused. DNS coverage unknown. Sign-in needs owner. VoiceOver needs QA Mac. |
+| 2 | Sandbox helper (`srt-host`) | 1 | Bundled runtime, in-memory CA, /dev/fd, timeouts and process-group cleanup on normal exit and abrupt loss tested. Detached descendants unverified. |
+| 3 | Daemon | 2 | Local socket, concurrent sessions, restart, SQLite metadata and single-use approval tests passed. Login-job artifact only. Signed acceptance and Touch ID need QA Mac. |
+| 4 | Contain: run an agent in the sandbox | 2, 3 | [Synthetic checks](tests/escape/README.md) passed for the private PTY, file and connection rules, and failure handling. Real agents, data-protection Keychain and opening apps remain unverified. |
 | 5 | Observe: record and control requests | 3, 4 | not started |
 | 6 | Scan: MCP, skills, plugins, hooks, transcripts | 3 | not started |
 | 7 | Secret and private code detection | 5 | not started |
@@ -31,8 +31,24 @@ change the design in AGENTS.md first.
 
 Before each measured run, write down the Mac model, the workload and the limits.
 
+Never give either agent the login Keychain. Deny reads of `~/Library/Keychains`.
+srt 0.0.84 always allows the Keychain services. A separate Keychain file per
+agent still exposes that agent's token and cannot protect the data-protection
+Keychain. Prefer one Keychain item per agent, readable only by our signed
+daemon. The proxy needs `tlsTerminate` to replace an environment placeholder
+for a single exact API host. Use `credentials.envVars`, `mode: "mask"` and
+narrow `injectHosts`. Prove this with fake values before any owner checks.
+
 Done when:
 
+- The fake value is absent from the sandbox environment, files, process list and
+  logs. Only the approved HTTPS host receives it. An alternate host receives the
+  placeholder.
+- For Claude Code, the owner creates a token with `claude setup-token`. Prove that
+  the CLI accepts a masked environment token. For Codex, prove which login works
+  with a masked variable. Check `CODEX_API_KEY` and `OPENAI_API_KEY` separately.
+  If ChatGPT requires a file that refreshes, use a fresh login in the private Codex home. In both clients, label any private-home login
+  **Weaker login** because the agent can read and send its own token.
 - Claude Code and Codex each sign in and complete a coding task inside srt, with a fresh private home. The
   same policy is active from the first sign-in to the end of the task.
 - With that same policy, a test program cannot read a planted item in the login Keychain or the
@@ -173,6 +189,9 @@ Done when:
 
 Not in the first release:
 
+- Desktop agent apps in a macOS virtual machine with their own login and Keychain.
+  The srt profile blocks WindowServer. Electron's own sandbox fails inside srt.
+  Open Defense's desktop controller remains in the first release.
 - Automatic updates inside the app
 - Linux and Windows
 - Cursor CLI, Gemini CLI, Grok CLI and other agents

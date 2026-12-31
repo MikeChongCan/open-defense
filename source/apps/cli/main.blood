@@ -1,13 +1,76 @@
-/// The `open-defense` command.
+/// The Open Defense client. Contained sessions always require a daemon.
 namespace od_cli
 
 const VERSION: str = "0.0.1"
-const USAGE: str = "usage: open-defense [--version]"
+const USAGE: str = "usage: open-defense status | run (claude|codex) [--uncontained] | propose (claude|codex) (offline|provider) | --version"
 
-/// Runs one command and returns its exit code.
+priv extern service Terminal {
+    fn relay(fd: i32) -> bool = "od_relay"
+    fn plain(binary: [u8], home: [u8]) = "od_plain"
+}
+
+priv fn failure(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+    125
+}
+
+priv fn execute(cmd: od_protocol.Command) -> u8
+    needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Unix, Terminal } fails { std.sys.IoError } {
+    let fd = od_ipc.connect()
+    if fd < 0 { return failure("Daemon unavailable. No agent started.") }
+    defer od_ipc.close(fd)
+    let reply = od_ipc.request(fd, cmd)
+    match reply.status {
+        "online" if cmd.op == "status" => { std.sys.Stdio.write_out("Daemon online.\n")? },
+        "pending" if cmd.op == "propose" => {
+            std.sys.Stdio.write_out("Pending. Review the change in the desktop app.\n")?
+        },
+        "running" if cmd.op == "run" => {
+            std.sys.Stdio.eprintln("Contained. DNS coverage unknown. WebSocket upgrades denied. Account checks unavailable.")
+            std.sys.Stdio.eprintln("Weaker login. This agent can read and send its own private-home token.")
+            if !Terminal.relay(fd) { return failure("Private terminal disconnected. Session stopped.") }
+            let result = od_ipc.response(fd)
+            if result.status == "exited" && result.code <= 255 { return result.code.to_u8() }
+            return failure("Session stopped. The daemon or sandbox failed.")
+        },
+        "missing-agent" => return failure("Agent executable unavailable. No agent started."),
+        "missing-helper" => return failure("Sandbox startup failed. The bundled helper or Node executable is missing."),
+        "invalid-project" => return failure("Sandbox startup failed. Choose a separate project outside the guard and private settings."),
+        "private-home" => return failure("Sandbox startup failed. A private home or temporary folder is unavailable."),
+        "sandbox-unavailable" => return failure("Sandbox startup failed. Check srt and the session certificate. No agent retry."),
+        _ => return failure("Request refused or daemon disconnected."),
+    }
+    0
+}
+
+priv fn dispatch(args: Vec<str>)
+    -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.FsSys, Terminal }
+    fails { std.sys.IoError } {
+    if args.len() == 1 && args[0] == "status" {
+        return execute(od_protocol.Command { op: "status" })?
+    }
+    if args.len() >= 2 && od_protocol.agent_id(args[1]) > 0 {
+        let agent = args[1].clone()
+        if args[0] == "run" && args.len() == 2 {
+            let project = std.sys.cwd()?
+            return execute(od_protocol.Command { op: "run", agent, project })?
+        }
+        if args[0] == "run" && args.len() == 3 && args[2] == "--uncontained" {
+            std.sys.Stdio.eprintln("Uncontained. No sandbox or network enforcement.")
+            Terminal.plain(od_ipc.agent_path(od_protocol.agent_id(agent)), std.sys.Env.var("HOME") ?? "")
+            return failure("Uncontained agent executable unavailable.")
+        }
+        if args[0] == "propose" && args.len() == 3 && od_protocol.mode_id(args[2]) >= 0 {
+            return execute(od_protocol.Command { op: "propose", agent, mode: args[2].clone() })?
+        }
+    }
+    run(args)?
+}
+
+/// Help and version do not connect to the daemon.
 pub fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
-    if args.is_empty() {
-        std.sys.Stdio.write_out("Hello, world!\n")?
+    if args.is_empty() || (args.len() == 1 && args[0] == "--help") {
+        std.sys.Stdio.write_out("$USAGE\n")?
         return 0
     }
     if args.len() == 1 && args[0] == "--version" {
@@ -18,6 +81,8 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError
     2
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
-    run(std.os.args()) ?? 1
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Unix } {
+    provide { Terminal, std.sys.FsSys } {
+        dispatch(std.os.args()) ?? failure("Client I/O failed.")
+    }
 }

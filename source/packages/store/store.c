@@ -1,0 +1,209 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <sqlite3.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static sqlite3 *db;
+
+static const char schema[] =
+    "CREATE TABLE revision(id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL CHECK(value>=0)) STRICT;"
+    "INSERT INTO revision VALUES(1,0);"
+    "CREATE TABLE policy(agent INTEGER PRIMARY KEY CHECK(agent IN (1,2)),"
+    "mode INTEGER NOT NULL CHECK(mode IN (0,1))) STRICT;"
+    "INSERT INTO policy VALUES(1,1),(2,1);"
+    "CREATE TABLE session(id INTEGER PRIMARY KEY, agent INTEGER NOT NULL REFERENCES policy(agent),"
+    "started_at INTEGER NOT NULL, ended_at INTEGER, exit_code INTEGER) STRICT;"
+    "CREATE TABLE fact(id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES session(id),"
+    "kind INTEGER NOT NULL CHECK(kind IN (1,2,3)), allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),"
+    "recorded_at INTEGER NOT NULL) STRICT;"
+    "PRAGMA user_version=1;";
+
+static bool exec_sql(const char *sql)
+{
+    return sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK;
+}
+
+static int64_t scalar(const char *sql, int inputs, int64_t first)
+{
+    sqlite3_stmt *stmt = NULL;
+    int64_t value = -1;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK &&
+        (!inputs || sqlite3_bind_int64(stmt, 1, first) == SQLITE_OK) &&
+        sqlite3_step(stmt) == SQLITE_ROW &&
+        sqlite3_column_type(stmt, 0) == SQLITE_INTEGER) {
+        value = sqlite3_column_int64(stmt, 0);
+        if (sqlite3_step(stmt) != SQLITE_DONE) {
+            value = -1;
+        }
+    }
+    return sqlite3_finalize(stmt) == SQLITE_OK ? value : -1;
+}
+
+static bool write_row(const char *sql, int count, const int64_t *values)
+{
+    sqlite3_stmt *stmt = NULL;
+    bool ok = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK;
+    for (int i = 0; ok && i < count; ++i) {
+        ok = sqlite3_bind_int64(stmt, i + 1, values[i]) == SQLITE_OK;
+    }
+    ok = ok && sqlite3_step(stmt) == SQLITE_DONE && sqlite3_changes(db) == 1;
+    return sqlite3_finalize(stmt) == SQLITE_OK && ok;
+}
+
+static bool private_file(const struct stat *st)
+{
+    return S_ISREG(st->st_mode) && st->st_uid == geteuid() && st->st_nlink == 1 &&
+           (st->st_mode & 07777) == 0600;
+}
+
+static bool check_sidecars(int dir, const char *name, bool fresh)
+{
+    const char *suffixes[] = {"-journal", "-wal", "-shm"};
+    for (size_t i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); ++i) {
+        char filename[NAME_MAX + 1];
+        struct stat st;
+        int len = snprintf(filename, sizeof(filename), "%s%s", name, suffixes[i]);
+        if (len < 0 || (size_t)len >= sizeof(filename)) {
+            return false;
+        }
+        if (fstatat(dir, filename, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+            // Only a rollback journal can exist after interruption.
+            if (fresh || i != 0 || !private_file(&st)) {
+                return false;
+            }
+        } else if (errno != ENOENT) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void od_store_close(void)
+{
+    if (db != NULL) {
+        sqlite3_close(db);
+        db = NULL;
+    }
+}
+
+bool od_store_open(const uint8_t *path, size_t len)
+{
+    if (db != NULL || len == 0 || len >= PATH_MAX || path[0] != '/' ||
+        memchr(path, '\0', len) != NULL) {
+        return false;
+    }
+    char parent[PATH_MAX];
+    memcpy(parent, path, len);
+    parent[len] = '\0';
+    char *name = strrchr(parent, '/');
+    *name++ = '\0';
+    if (parent[0] == '\0' || name[0] == '\0' ||
+        strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+        return false;
+    }
+
+    int dir = open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    char filename[PATH_MAX];
+    bool ready = dir >= 0 && fstat(dir, &st) == 0 && st.st_uid == geteuid() &&
+                 (st.st_mode & 07777) == 0700 &&
+                 fcntl(dir, F_GETPATH, filename) == 0;
+    bool fresh = false;
+    if (ready) {
+        int fd = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        fresh = fd >= 0;
+        if (fresh) {
+            ready = close(fd) == 0;
+        } else {
+            ready = errno == EEXIST;
+        }
+        ready = ready && check_sidecars(dir, name, fresh) &&
+                fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && private_file(&st);
+        size_t parent_len = strlen(filename);
+        int appended = snprintf(filename + parent_len, sizeof(filename) - parent_len, "/%s", name);
+        ready = ready && appended > 0 && (size_t)appended < sizeof(filename) - parent_len;
+    }
+    if (dir >= 0) {
+        close(dir);
+    }
+    if (!ready) {
+        return false;
+    }
+
+    // Use the rollback journal for crash recovery and sync the full commit on macOS.
+    bool ok = sqlite3_open_v2(filename, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, NULL) == SQLITE_OK &&
+              sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, NULL) == SQLITE_OK &&
+              exec_sql("PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=DELETE;"
+                       "PRAGMA foreign_keys=ON; PRAGMA synchronous=EXTRA; PRAGMA fullfsync=ON; BEGIN EXCLUSIVE;") &&
+              (fresh ? (scalar("PRAGMA user_version", 0, 0) == 0 && exec_sql(schema))
+                     : scalar("PRAGMA user_version", 0, 0) == 1) &&
+              scalar("SELECT value FROM revision WHERE id=1", 0, 0) >= 0 &&
+              scalar("SELECT count(*) FROM policy WHERE agent IN (1,2) AND mode IN (0,1)", 0, 0) == 2 &&
+              exec_sql("UPDATE session SET ended_at=unixepoch() WHERE ended_at IS NULL; COMMIT;");
+    if (!ok) {
+        od_store_close();
+    }
+    return ok;
+}
+
+int32_t od_store_policy(int32_t agent)
+{
+    if (db == NULL || (agent != 1 && agent != 2)) {
+        return -1;
+    }
+    int64_t mode = scalar("SELECT mode FROM policy WHERE agent=?1", 1, agent);
+    return mode == 0 || mode == 1 ? (int32_t)mode : -1;
+}
+
+int64_t od_store_revision(void)
+{
+    return db == NULL ? -1 : scalar("SELECT value FROM revision WHERE id=1", 0, 0);
+}
+
+bool od_store_confirm(int32_t agent, int32_t mode, int64_t expected)
+{
+    if (db == NULL || (agent != 1 && agent != 2) || (mode != 0 && mode != 1) ||
+        expected < 0 || expected == INT64_MAX || !exec_sql("BEGIN IMMEDIATE;")) {
+        return false;
+    }
+    if (write_row("UPDATE revision SET value=value+1 WHERE id=1 AND value=?1", 1, (int64_t[]){expected}) &&
+        write_row("UPDATE policy SET mode=?2 WHERE agent=?1", 2, (int64_t[]){agent, mode}) &&
+        exec_sql("COMMIT;")) {
+        return true;
+    }
+    if (!sqlite3_get_autocommit(db) && !exec_sql("ROLLBACK;")) {
+        od_store_close();
+    }
+    return false;
+}
+
+int64_t od_store_begin(int32_t agent)
+{
+    if (db == NULL || (agent != 1 && agent != 2) ||
+        !write_row("INSERT INTO session(agent, started_at) VALUES(?1,unixepoch())", 1, (int64_t[]){agent})) {
+        return -1;
+    }
+    return sqlite3_last_insert_rowid(db);
+}
+
+bool od_store_fact(int64_t session, int32_t kind, bool allowed)
+{
+    return db != NULL && session > 0 && kind >= 1 && kind <= 3 &&
+           write_row("INSERT INTO fact(session_id, kind, allowed, recorded_at)"
+                     " SELECT id,?2,?3,unixepoch() FROM session WHERE id=?1 AND ended_at IS NULL",
+                     3, (int64_t[]){session, kind, allowed});
+}
+
+bool od_store_end_session(int64_t session, int32_t code)
+{
+    return db != NULL && session > 0 &&
+           write_row("UPDATE session SET ended_at=unixepoch(), exit_code=?2 WHERE id=?1 AND ended_at IS NULL",
+                     2, (int64_t[]){session, code});
+}

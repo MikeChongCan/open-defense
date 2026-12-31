@@ -1,0 +1,58 @@
+# Containment checks
+
+Use Apple silicon and the pinned compiler. Run from the repository root.
+
+```sh
+scripts/check-file-size
+scripts/build
+scripts/test-core
+```
+
+The tests use disposable state directories, native stand-ins and generated
+values. They do not sign in, run installed agents, register a login job,
+launch a window or change system trust. The DNS test uses only the fixed
+example name. For the measured limits, see [the proof results](../proof/RESULTS.md).
+
+| Check | Evidence and limit |
+|---|---|
+| Files and terminal | `agent.c` writes to the project and private profile, checks a private PTY and enumerates `/dev/fd`. It expects permission errors for synthetic keys, the other profile, the guard, the daemon socket and protected project files. |
+| Network | A direct connection to a listening loopback port fails. A request for an unapproved destination produces a denied connection fact. Local HTTPS and masked credentials have separate positive controls. DNS coverage remains unknown. |
+| Environment | Fake values in the daemon environment must be absent from both agents, SQLite and the daemon logs. The approved mask proof uses its own generated values and local service. |
+| Concurrent sessions | Disconnect the Claude stand-in while the Codex stand-in is reading the private terminal. The other task must still complete and have its own exit record. |
+| Exit | `test_contain.py` checks the helper, agent and child PIDs and their group after normal exit and abrupt loss of each of the client, helper and daemon. Descendants outside this process group remain unverified. |
+| Recovery | After a daemon crash, the prior interrupted session has an end time and an unknown exit code. Committed decisions survive restart. A marker in a request, command or error is absent from the database and logs. |
+| Approval | A same-user client can propose. A client-supplied role gives no authority. Blood tests cover a changed, repeated, expired or superseded confirmation. Signed acceptance needs a QA Mac. |
+
+## Needs QA Mac
+
+Use a disposable login without personal data. Record the build revision,
+OS, hardware, control result and test result. Never record credentials or
+request data. Keep each unavailable check unknown.
+
+- **Application launch.** Start with TextEdit closed. Run `/usr/bin/open -b com.apple.TextEdit`
+  outside containment. Confirm it opens, then quit it. Run
+  `tests/proof/run open-app --qa-mac` and confirm that TextEdit stays closed.
+  Repeat the outside control, then quit TextEdit. A successful inside request
+  or a window appearing is a failure. A timeout, a missing outside control
+  or an unsuccessful preflight is unknown. This command is excluded from CI.
+- **Keychain.** Use the [marker procedure](../proof/keychain/README.md) with a
+  signed fixture entitled for a dedicated test group. Require working controls
+  for both Keychains and cleanup of every marker.
+- **Signed approval.** Use the hardened Developer ID build of the daemon and
+  the desktop app from the same team. The desktop identifier must be
+  `org.open-defense.desktop`. Run `.build/open-defense propose codex offline`,
+  then `.build/open-defense-desktop --review`. Check the exact agent, policy
+  and login warning. Cancel and confirm no change. Propose again, authenticate
+  with Touch ID or the password, and check that exactly one revision is applied.
+  A second review must fail. Repeat with a changed proposal while the old
+  dialog is visible. The old dialog must not approve the replacement.
+- **Login and restart.** The build only generates `.build/org.open-defense.daemon.plist`.
+  On an isolated QA installation, check that login starts one daemon. Check
+  `.build/open-defense status`, terminate that test daemon unexpectedly and
+  verify that launchd restarts it with prior committed facts intact. A second
+  local user must fail to connect. The automated UID comparison and restart
+  tests do not exercise a second macOS account or launchd.
+- **Accessibility.** Follow the [VoiceOver check](../proof/voiceover.md).
+- **Real agents.** The [owner command](../proof/RESULTS.md#owner-check)
+  requires separate manual sign-in and a fixed coding task. Do not reuse any
+  existing profile or credential.

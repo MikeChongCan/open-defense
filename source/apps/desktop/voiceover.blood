@@ -1,0 +1,53 @@
+/// A synthetic event list for the VoiceOver proof. It does not access user data.
+namespace od_desktop
+
+pub enum ProofMsg { Previous, Next, Select(u64), Note(str), Quit }
+
+pub struct ProofState {
+    list: ui.VList
+    selected: u64 = 0
+    note: str = ""
+}
+
+pub fn proof_state() -> ProofState {
+    let heights: Vec<i64> = []
+    let heads: Vec<bool> = []
+    for _i in 0..40 {
+        heights.push(ui.engine.units(32.0))
+        heads.push(false)
+    }
+    ProofState { list: ui.VList.from(40, 0, heights, heads, 160.0, 0.0) }
+}
+
+pub fn proof_draw(s: ProofState, mut v: ui.View<ProofMsg>) {
+    let at = s.list.shown()
+    let style = v.style(ui.Style { pad: ui.Insets.all(20.0) })
+    let text = v.style(ui.Style {})
+    v.col("root", ui.Box { h: .Fill, gap: 8.0, style }) { mut v =>
+        v.text("title", "Synthetic events", text)
+        v.text("hint", "Use Previous and Next to move through the list.", text)
+        v.row("pages", ui.Box { gap: 8.0 }) { mut v =>
+            v.button("previous", "Previous events", .Previous)
+            v.button("next", "Next events", .Next)
+        }
+        v.list("events", ui.Box { h: .Fixed(160.0) }, at) { mut v =>
+            for i in at.first..at.end {
+                v.item(i, "Event ${i + 1}", ui.Font.body())
+                v.on_click(.Select(i))
+            }
+        }
+        v.text("detail", "Selected event ${s.selected + 1}: observed synthetic request.", text)
+        v.field("note", "Event note", s.note, ui.FieldSpec {}) { move value => .Note(move value) }
+        v.button("quit", "Quit", .Quit)
+    }
+}
+
+pub fn proof_on(mut s: ProofState, move msg: ProofMsg, mut cmds: ui.Cmds<ProofMsg>) {
+    match move msg {
+        ProofMsg.Previous => { let _ = s.list.scroll_by(0.0 - 160.0) }
+        ProofMsg.Next => { let _ = s.list.scroll_by(160.0) }
+        ProofMsg.Select(i) => { s.selected = i }
+        ProofMsg.Note(value) => { s.note = move value }
+        ProofMsg.Quit => cmds.quit()
+    }
+}

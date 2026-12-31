@@ -1,0 +1,8 @@
+namespace od_ipc
+
+test "peer lookup must succeed and match the effective user" {
+    assert same_user(.Some(501), .Some(501))
+    assert !same_user(.Some(502), .Some(501))
+    assert !same_user(.None, .Some(501))
+    assert !same_user(.None, .None)
+}

@@ -1,0 +1,22 @@
+#!/bin/bash
+# Generate the install artifact only. Never register it from a build or test.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p .build
+python3 - "$PWD/.build" <<'PY'
+from pathlib import Path
+import plistlib, sys
+
+folder = Path(sys.argv[1]).resolve()
+service = {
+    "Label": "org.open-defense.daemon",
+    "ProgramArguments": [str(folder / "open-defense-daemon")],
+    "RunAtLoad": True,
+    "KeepAlive": {"SuccessfulExit": False},
+    "ThrottleInterval": 5,
+    "ProcessType": "Background",
+    "Umask": 0o077,
+}
+(folder / "org.open-defense.daemon.plist").write_bytes(plistlib.dumps(service))
+PY
+plutil -lint .build/org.open-defense.daemon.plist

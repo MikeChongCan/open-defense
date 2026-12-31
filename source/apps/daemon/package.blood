@@ -1,0 +1,19 @@
+Package {
+    name: "od_daemon"
+    entry: "od_daemon.main"
+    caps: [.Env, .Net, .Clock, .Random, .Stdio]
+    deps: [
+        Dep { name: "od_protocol" }
+        Dep { name: "od_ipc", caps: [.Env, .Net] }
+        Dep { name: "od_store", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["od_is_desktop", "od_setup", "od_stopping", "od_cleanup",
+                  "od_spawn", "od_finish", "od_send_terminal"]
+        macos: Link {
+            c_sources: ["identity.m", "platform.c", "session.c"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["Foundation", "Security"]
+        }
+    }
+}

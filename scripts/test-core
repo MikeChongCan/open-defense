@@ -1,0 +1,12 @@
+#!/bin/bash
+# Synthetic data only. No launchd registration, account, Keychain or GUI calls.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+.build/srt-host/node --test tests/host/*.test.mjs
+python3 -B -m unittest discover -s tests -p 'test_*.py' -v
+tests/proof/run stream short
+tests/proof/run stream ws
+tests/proof/run login claude
+tests/proof/run login codex
+tests/proof/run login codex-openai
+tests/proof/run dns

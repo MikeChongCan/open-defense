@@ -3,7 +3,7 @@
 Open Defense is an open-source desktop app that protects your intellectual property from your own
 coding agents. It shows what each agent can read, what it sends out, and what it was told to do.
 
-Status: skeleton only. Nothing protects you yet. Market facts were checked on 2026-12-31.
+Experimental build. Do not rely on it for protection yet. Market facts were checked on 2026-12-31.
 
 ## Problem
 
@@ -49,6 +49,9 @@ The app must show these limits to the user. It must not hide them.
 - **An allowed domain is still a way out.** Data can leave through GitHub or through the model API with
   an attacker's key ([example](https://embracethered.com/blog/posts/2025/claude-abusing-network-access-and-anthropic-api-for-data-exfiltration/)).
   Rules must check the request and the account, not only the domain.
+- **A private-home login is weaker.** The agent can read and send its own token.
+  The preferred login keeps the credential outside the sandbox and gives the
+  agent a placeholder. Only the allowed HTTPS host receives the credential.
 - **DNS lookups can leak data.** On macOS, a contained agent can still look up names through the system.
   This traffic does not pass through our proxy. We must close this path or show it as an open risk.
 - **Content checks can be evaded.** Encoded or split data can pass a scanner. Containment is the
@@ -109,7 +112,7 @@ is a reference to compare with, not a base.
 Included:
 
 - macOS on Apple silicon: desktop app, CLI and background daemon
-- Contained Claude Code and Codex sessions
+- Contained Claude Code and Codex command-line sessions
 - Live request timeline with allow, deny and ask
 - Local scan of MCP settings, skills, plugins, hooks and transcripts for both agents
 - Peer review in both directions between Claude Code and Codex, off by default
@@ -117,6 +120,7 @@ Included:
 
 Not included:
 
+- Desktop agent apps. They need a separate macOS virtual machine with its own login and Keychain.
 - Network monitoring of agents outside the sandbox. It needs an Apple system extension
 - Linux and Windows
 - A cloud service, team console or fleet management

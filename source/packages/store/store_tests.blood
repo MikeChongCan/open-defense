@@ -1,0 +1,58 @@
+namespace od_store
+
+@target(os: "macos")
+test "store persists policy and ends interrupted sessions on startup" {
+    provide { Store, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let temp = std.r#test.TempDir.with_prefix("od-store")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let filename = temp.join("state.sqlite3")?
+        let path = std.bytes.of_str(filename)
+        defer Store.close()
+
+        assert !Store.open([])
+        let link = temp.join("link.sqlite3")?
+        assert std.r#test.try_make_file_link(link, filename)?
+        assert !Store.open(std.bytes.of_str(link))
+        assert !std.sys.Fs.exists(filename)?
+        let blank = temp.join("blank.sqlite3")?
+        std.sys.Fs.write(blank, [])?
+        assert !Store.open(std.bytes.of_str(blank))
+        assert Store.open(path)
+        assert !Store.open(path)
+        assert Store.revision() == 0
+        assert Store.policy(1) == 1
+        assert Store.policy(2) == 1
+        assert Store.policy(3) == -1
+        assert !Store.confirm(1, 2, 0)
+        assert Store.confirm(1, 0, 0)
+        assert !Store.confirm(2, 0, 0)
+        assert Store.revision() == 1
+        assert Store.policy(1) == 0
+        assert Store.policy(2) == 1
+
+        let interrupted = Store.begin(1)
+        assert interrupted > 0
+        assert Store.fact(interrupted, 1, true)
+        assert !Store.fact(interrupted, 4, true)
+        assert !Store.fact(interrupted + 1, 1, false)
+        Store.close()
+
+        let journal = temp.join("state.sqlite3-journal")?
+        assert std.r#test.try_make_file_link(journal, blank)?
+        assert !Store.open(path)
+        std.sys.Fs.remove(journal)?
+
+        assert Store.open(path)
+        assert Store.revision() == 1
+        assert Store.policy(1) == 0
+        assert !Store.fact(interrupted, 3, false)
+        assert !Store.end_session(interrupted, 0)
+
+        let finished = Store.begin(2)
+        assert finished > interrupted
+        assert Store.fact(finished, 2, false)
+        assert Store.end_session(finished, 7)
+        assert !Store.end_session(finished, 0)
+        assert !Store.fact(finished, 1, true)
+    }
+}

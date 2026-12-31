@@ -1,0 +1,67 @@
+namespace od_daemon
+
+priv const MARKER: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+priv fn proposed() -> Pending {
+    let p = Pending {}
+    let cmd = od_protocol.Command { op: "propose", agent: "codex", mode: "offline" }
+    assert propose(mut p, cmd, 4, 10)
+    p
+}
+
+priv fn confirmation() -> od_protocol.Command {
+    od_protocol.Command { op: "confirm", agent: "codex", mode: "offline", ticket: MARKER }
+}
+
+test "a CLI can propose but cannot claim or confirm" {
+    let p = proposed()
+    assert !claim(mut p, 1, false, MARKER, 11)
+    assert !consume(mut p, confirmation(), 1, false, 4, 12)
+    assert claim(mut p, 2, true, MARKER, 13)
+    assert !consume(mut p, confirmation(), 1, true, 4, 14)
+    assert !consume(mut p, confirmation(), 2, false, 4, 14)
+    assert consume(mut p, confirmation(), 2, true, 4, 15)
+    assert !consume(mut p, confirmation(), 2, true, 4, 16)
+}
+
+test "changed, stale, superseded and expired proposals fail" {
+    let p = proposed()
+    for attempt in 0..6 {
+        p = proposed()
+        assert claim(mut p, 8, true, MARKER, 11)
+        let cmd = confirmation()
+        if attempt == 0 { cmd.agent = "claude" }
+        if attempt == 1 { cmd.mode = "provider" }
+        if attempt == 2 { cmd.ticket = "wrong" }
+        if attempt == 3 { cmd.project = "extra" }
+        let rev: i64 = if attempt == 4 { 5 } else { 4 }
+        let now: u64 = if attempt == 5 { EXPIRY + 10 } else { 12 }
+        assert !consume(mut p, cmd, 8, true, rev, now)
+        assert !consume(mut p, confirmation(), 8, true, 4, 13)
+    }
+    p = proposed()
+    assert !claim(mut p, 8, true, MARKER, EXPIRY + 10)
+    assert claim(mut p, 8, true, MARKER, 11)
+    let newer = od_protocol.Command { op: "propose", agent: "claude", mode: "offline" }
+    assert propose(mut p, newer, 4, 12)
+    assert !consume(mut p, confirmation(), 8, true, 4, 13)
+}
+
+test "provider policy denies everything outside the named TLS destinations" {
+    let question = od_protocol.Question { kind: "connect", host: "api.anthropic.com", port: 443 }
+    assert permitted(1, 1, question)
+    assert !permitted(1, 0, question)
+    assert !permitted(1, -1, question)
+    assert !permitted(2, 1, question)
+    question.kind = "https"
+    question.host = "api.openai.com"
+    assert permitted(2, 1, question)
+    question.host = "api.openai.com.example"
+    assert !permitted(2, 1, question)
+    question.host = "api.openai.com"
+    question.port = 80
+    assert !permitted(2, 1, question)
+    question.port = 443
+    question.kind = "http"
+    assert !permitted(2, 1, question)
+}

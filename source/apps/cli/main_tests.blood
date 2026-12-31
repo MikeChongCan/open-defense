@@ -1,9 +1,9 @@
 namespace od_cli
 
-test "says hello without arguments" {
+test "prints usage without arguments" {
     provide { std.sys.Stdio.Capture } {
         assert run([])? == 0
-        assert std.sys.Stdio.Capture.stdout_text()? == "Hello, world!\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "$USAGE\n"
     }
 }
 
