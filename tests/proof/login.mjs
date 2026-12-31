@@ -7,9 +7,9 @@ import { copyFileSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { createServer } from 'node:https'
 import { join } from 'node:path'
 import { setDefaultCACertificates } from 'node:tls'
-import { generateCa } from '../../.build/srt-host/node_modules/@anthropic-ai/sandbox-runtime/dist/index.js'
-import { mintLeafCert } from '../../.build/srt-host/node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/mitm-leaf.js'
-import { prepare } from '../../.build/srt-host/sandbox.mjs'
+import { generateCa } from '../../.build/test/srt-host/node_modules/@anthropic-ai/sandbox-runtime/dist/index.js'
+import { mintLeafCert } from '../../.build/test/srt-host/node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/mitm-leaf.js'
+import { prepare } from '../../.build/test/srt-host/sandbox.mjs'
 import { candidates } from './login-cases.mjs'
 
 const root = process.env.HOME
@@ -19,7 +19,7 @@ const agent = process.argv[2]
 const name = candidates.get(agent)
 assert.ok(name)
 const marker = 'OD-SYNTHETIC-' + randomBytes(24).toString('hex')
-const paths = { project, home: join(root, 'home'), account: root, guard: realpathSync('.build'),
+const paths = { project, home: join(root, 'home'), guard: realpathSync('.build'),
   executable: realpathSync(process.execPath) }
 copyFileSync(join(import.meta.dirname, 'login-client.mjs'), join(project, 'client.mjs'))
 

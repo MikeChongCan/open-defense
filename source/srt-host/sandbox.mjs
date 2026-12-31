@@ -4,6 +4,7 @@ import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join, isAbsolute } from 'node:path'
 import { generateCa, SandboxManager as srt } from '@anthropic-ai/sandbox-runtime'
+import { accountHome } from './account.mjs'
 import { projectRules } from './git.mjs'
 import { anywhere, below, claudeFolder, inside, literal, pathFilters, Refused } from './names.mjs'
 import { installTools } from './tools.mjs'
@@ -15,7 +16,7 @@ const system = [
   '/private/etc/services', '/private/etc/resolv.conf', '/private/etc/protocols', '/private/var/select/sh',
 ]
 // A deny inside a project cannot protect an ancestor selected as the project.
-const privateFolders = new Set(['.claude', '.agents', '.codex', '.git', '.ssh', 'keychains'])
+const privateFolders = new Set(['.claude', '.agents', '.codex', '.git', '.ssh', 'keychains', '.open-defense'])
 const protectedNames = ['.claude', '.agents', '.codex', '.husky',
   '.claude-plugin', '.codex-plugin', '.cursor-plugin', '.worktreeinclude', '.mcp.json', '.claude.json',
   'AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md']
@@ -36,11 +37,13 @@ class InvalidProject extends Refused {
   constructor() { super('invalid-project') }
 }
 
-export async function profile({ project, home, executable, guard, state, terminal, account }, filterRequest) {
+export async function profile({ project, home, executable, guard, state, terminal }, filterRequest) {
   // The helper and agent both have a private HOME. Resolve the account's
   // login directory from the OS without opening a Keychain or reading items.
   const login = join(userInfo().homedir, 'Library/Keychains')
-  const keychains = [login, join(home, 'Library/Keychains')].map(literal)
+  // The test form has another account home. It adds a rule and replaces none.
+  const profiles = realpathSync(accountHome())
+  const keychains = [...new Set([login, join(profiles, 'Library/Keychains'), join(home, 'Library/Keychains')])].map(literal)
   for (const path of [project, home, executable, guard]) {
     if (!isAbsolute(path) || path === '/' || realpathSync(path) !== path || /[\0-\x1f*?[\]]/.test(path))
       throw new InvalidProject()
@@ -65,7 +68,6 @@ export async function profile({ project, home, executable, guard, state, termina
   // It also denies .claude, except for the checkouts in .claude/worktrees.
   for (const name of ['.git', ...protectedNames])
     if (name !== '.claude') denyWrite.push(...anywhere(project, name))
-  const profiles = realpathSync(account || userInfo().homedir)
   const fixed = await projectRules(project, profiles, protectedNames, writableState)
   denyWrite.push(...anywhere(home, '.git'), ...fixed.missing)
   const writable = Object.entries(writableState).flatMap(([folder, names]) =>
@@ -118,7 +120,10 @@ const profileForm = /^\(version 1\)\n\(deny default \(with message "[^"]*"\)\)\n
 export function extendProfile(wrapped, { project, home, terminal }, fixed) {
   const [before, rest, ...more] = wrapped.split(profileStart)
   const end = rest?.indexOf(profileEnd) ?? -1
-  // srt writes a single quote inside a quoted argument as '"'"'.
+  // srt writes a single quote inside a quoted argument as '"'"'. A folder name with
+  // the text of the start or end marker makes the form ambiguous. Give the reason.
+  if (rest?.slice(0, Math.max(end, 0)).endsWith(`'"'"`) || [project, home].some(path => path.includes(profileStart)))
+    throw new Refused('unsupported-path')
   const profile = rest?.slice(0, end).replaceAll(`'"'"'`, "'")
   if (end === -1 || more.length || !profileForm.test(profile)) throw new Error('Unexpected sandbox profile')
   // Folder names appear only in strings. Check the rules without them.

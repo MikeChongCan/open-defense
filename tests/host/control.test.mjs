@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { Duplex } from 'node:stream'
 import test from 'node:test'
-import { Control } from '../../.build/srt-host/control.ts'
-import { isAnswer } from '../../.build/srt-host/wire.ts'
+import { Control } from '../../.build/test/srt-host/control.ts'
+import { isAnswer } from '../../.build/test/srt-host/wire.ts'
 
 function pair(timeout = 500) {
   const writes = []

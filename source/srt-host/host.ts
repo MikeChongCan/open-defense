@@ -18,14 +18,14 @@ for (const event of ['uncaughtException', 'unhandledRejection', 'SIGTERM', 'SIGH
 for (const event of ['SIGINT', 'SIGQUIT', 'SIGTSTP']) process.on(event, () => {})
 process.kill(-process.pid, 0)
 const daemon = new Control(new Socket({ fd: 3, readable: true, writable: true }), stop)
-const [project, home, executable, guard, state, terminal, account] = process.argv.slice(2)
+const [project, home, executable, guard, state, terminal] = process.argv.slice(2)
 const timer = setInterval(async () => { if (!await daemon.ask('ping')) stop() }, 2000)
 
 let code = 125
 let outcome = 'exit'
 try {
   if (terminal && fstatSync(4).rdev !== statSync(terminal).rdev) throw new Error('Wrong terminal')
-  const sandbox = await prepare({ project, home, executable, guard, state, terminal, account }, [],
+  const sandbox = await prepare({ project, home, executable, guard, state, terminal }, [],
     async ({ host, port }) => daemon.ask('connect', host, port),
     async (_request, info) => {
       const target = info?.target

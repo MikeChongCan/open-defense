@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
-import { agentEnv, prepare } from '../../.build/srt-host/sandbox.mjs'
+import { agentEnv, prepare } from '../../.build/test/srt-host/sandbox.mjs'
 
 // The same resolver and fixed public example name on each side.
 // Do not put arbitrary labels, project names or user data in the lookup.
@@ -19,7 +19,7 @@ async function sample() {
 sample()
 `
 const root = process.env.HOME
-const paths = { project: join(root, 'project'), home: join(root, 'home'), account: root,
+const paths = { project: join(root, 'project'), home: join(root, 'home'),
   executable: realpathSync(process.execPath), guard: realpathSync('.build') }
 const args = ['-e', script]
 

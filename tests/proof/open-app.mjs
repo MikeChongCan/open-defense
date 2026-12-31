@@ -2,7 +2,7 @@
 import { once } from 'node:events'
 import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
-import { prepare } from '../../.build/srt-host/sandbox.mjs'
+import { prepare } from '../../.build/test/srt-host/sandbox.mjs'
 
 const root = process.env.HOME
 if (process.argv[2] !== '--qa-mac' || !/^\/private\/tmp\/od-proof\.[A-Za-z0-9]+$/.test(root)) {
@@ -13,7 +13,7 @@ if (process.argv[2] !== '--qa-mac' || !/^\/private\/tmp\/od-proof\.[A-Za-z0-9]+$
 let sandbox, child, timer
 try {
   sandbox = await prepare({
-    project: join(root, 'project'), home: join(root, 'home'), account: root,
+    project: join(root, 'project'), home: join(root, 'home'),
     guard: realpathSync('.build'), executable: realpathSync('/usr/bin/open'),
   }, ['-b', 'com.apple.TextEdit'], async () => false, async () => ({ action: 'deny' }))
   await sandbox.check()

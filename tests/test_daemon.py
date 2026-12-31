@@ -6,7 +6,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from support import BUILD, DAEMON, command, connect, daemon, environment
+from support import DAEMON, RELEASE, command, connect, daemon, environment
 
 
 class Daemon(unittest.TestCase):
@@ -17,8 +17,8 @@ class Daemon(unittest.TestCase):
         self.state = self.root / "state"
 
     def test_login_job_is_an_artifact_only(self):
-        job = plistlib.loads((BUILD / "org.open-defense.daemon.plist").read_bytes())
-        self.assertEqual(job["ProgramArguments"], [str(DAEMON)])
+        job = plistlib.loads((RELEASE.parent / "org.open-defense.daemon.plist").read_bytes())
+        self.assertEqual(job["ProgramArguments"], [str(RELEASE)])
         self.assertTrue(job["RunAtLoad"])
         self.assertEqual(job["KeepAlive"], {"SuccessfulExit": False})
         self.assertEqual(job["Umask"], 0o077)

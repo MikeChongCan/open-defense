@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { projectRules } from '../../.build/srt-host/git.mjs'
-import { claudeFolder, pathFilters } from '../../.build/srt-host/names.mjs'
-import { extendProfile } from '../../.build/srt-host/sandbox.mjs'
+import { projectRules } from '../../.build/test/srt-host/git.mjs'
+import { claudeFolder, pathFilters } from '../../.build/test/srt-host/names.mjs'
+import { extendProfile } from '../../.build/test/srt-host/sandbox.mjs'
 
 const paths = { project: '/project', home: '/home', terminal: '/dev/ttys012' }
 const none = { places: [], pins: [] }
@@ -58,6 +58,13 @@ test('any other profile form or device stops the start', () => {
   }
   for (const terminal of ['/dev/tty', '/dev/ttys', '/dev/ttys01', '/dev/ttys012")) (allow default', '/dev/ptmx', '/dev/disk0'])
     assert.throws(() => extendProfile(wrapped, { ...paths, terminal }, none), /Unexpected sandbox profile/)
+})
+
+test('a path that looks like the end of the profile has its own reason', () => {
+  // srt writes a single quote as '"'"'. The text after it then looks like the end.
+  for (const part of ["x'\"'\"' /bin/sh -c y", "x' /usr/bin/sandbox-exec -p '\"'\"'(version 1)"])
+    assert.throws(() => extendProfile(wrap('/' + part), { ...paths, project: '/' + part.replaceAll(`'"'"'`, "'") }, none),
+      { outcome: 'unsupported-path' })
 })
 
 test('a scan that takes too long has its own reason', async () => {

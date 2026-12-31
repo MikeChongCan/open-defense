@@ -135,7 +135,8 @@ class Containment(unittest.TestCase):
     def test_settings_cannot_be_selected_as_a_project(self):
         self.program("echo ran > marker")
         with daemon(self.root, self.agent):
-            for name in [".codex", ".agents/skills", ".claude", ".git/hooks", ".ssh", "Library/Keychains"]:
+            for name in [".codex", ".agents/skills", ".claude", ".git/hooks", ".ssh", "Library/Keychains",
+                         ".open-defense/claude"]:
                 private = self.root / name
                 private.mkdir(parents=True)
                 result = self.cli("run", "codex", cwd=private)

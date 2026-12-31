@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.blood/bin:$PATH"
 mkdir -p .build
+rm -rf .build/test # The test form of an earlier build. scripts/build-test makes it again.
 blood pkg fetch
 blood check --frozen
 blood lint --frozen

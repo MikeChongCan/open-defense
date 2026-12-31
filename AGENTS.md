@@ -23,6 +23,7 @@ Before you write Blood code, read the skill in `.agents/skills/blood/` (`.claude
 export PATH="$HOME/.blood/bin:$PATH"
 scripts/check-file-size
 scripts/build                  # fetch, check, lint, test and build the three binaries and helper
+scripts/build-test             # copy the release to .build/test for the tests; test-core runs it
 scripts/test-core              # synthetic sessions and local proxy proofs
 .build/open-defense --help
 ```
@@ -207,7 +208,8 @@ this rule to make commits work.
   repositories that contain it, and it scans the largest of them. It does not scan a repository that is the account home
   or contains it.
   It also follows symbolic links in `~/.claude`, `~/.codex` and `~/.agents`. It reads names and link targets there, never
-  file contents. The account home comes from the OS. `OD_ACCOUNT_HOME` replaces it for tests only. Each test must set it. It runs `git config --list` from `/`, which only parses files. If something cannot be
+  file contents. The account home comes only from the OS, through `account.mjs`. The daemon does not start if
+  `OD_ACCOUNT_HOME` is set. Do not add a variable or an argument for it. See Tests for the test form. It runs `git config --list` from `/`, which only parses files. If something cannot be
   read or resolved, no agent starts, and the user sees the reason.
 - The scan reads each folder of the project, in parallel. It has 9 seconds. A larger project does not start.
 - `clonefile` on a folder copies a `.git` without a check on the names in it. srt has no setting for this.
@@ -343,6 +345,10 @@ See [measured results](tests/proof/RESULTS.md) for the current evidence.
 ## Tests
 
 - Each security rule needs a test that tries to break it.
+- `scripts/build` makes only the release. `scripts/test-core` runs `scripts/build-test`, which copies the release to
+  `.build/test` and replaces one file, `srt-host/account.mjs`. The test form takes `HOME` as the account home and refuses
+  the home of a real user. `test_release.py` checks that nothing else differs. Never ship `.build/test`.
+- Never start a session with the release or an old build in a test. It scans the real `~/.claude`, `~/.codex` and `~/.agents`.
 - Test that denied actions fail. Do not test only that allowed actions work.
 - Each scanner rule needs one malicious fixture and one safe fixture.
 - Fixtures use fake secrets only. Never commit a real transcript, key or private path.

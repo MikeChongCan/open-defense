@@ -48,6 +48,7 @@ priv fn execute(cmd: od_protocol.Command) -> u8
         "project-too-large" => return failure("Sandbox startup failed. The project, or the repository that contains it, has too many files to check in time."),
         "too-many-links" => return failure("Sandbox startup failed. Git or agent settings have too many links into this project."),
         "sandbox-slow" => return failure("Sandbox startup failed. The sandbox did not start in time. The computer can be busy, or the project has too many protected paths."),
+        "unsupported-path" => return failure("Sandbox startup failed. The path of this project contains text that the sandbox cannot use safely, such as a quote and then /bin/sh -c. Rename the folder."),
         "private-home" => return failure("Sandbox startup failed. A private home or temporary folder is unavailable."),
         "sandbox-unavailable" => return failure("Sandbox startup failed. Check srt and the session certificate. No agent retry."),
         _ => return failure("Request refused or daemon disconnected."),

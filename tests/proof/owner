@@ -8,10 +8,12 @@ if [[ $# -gt 1 || ( $# -eq 1 && $1 != --transport-only ) ]]; then
   echo 'Usage: tests/proof/owner [--transport-only]' >&2
   exit 2
 fi
-cli="$PWD/.build/open-defense"
-daemon="$PWD/.build/open-defense-daemon"
-[[ -x $cli && -x $daemon && -x .build/srt-host/node ]] || {
-  echo 'Run scripts/build first.' >&2
+# The owner uses the release. test_owner.py selects the test form.
+build=${OD_BUILD:-"$PWD/.build"}
+cli="$build/open-defense"
+daemon="$build/open-defense-daemon"
+[[ -x $cli && -x $daemon && -x .build/test/srt-host/node ]] || {
+  echo 'Run scripts/build and scripts/build-test first.' >&2
   exit 2
 }
 claude=${OD_CLAUDE:-"$HOME/.local/bin/claude"}
@@ -49,7 +51,6 @@ function proof_client() {
   env -i PATH=/usr/bin:/bin HOME="$root" OD_STATE="$root/state" "$@"
 }
 env -i PATH=/usr/bin:/bin HOME="$root" OD_STATE="$root/state" \
-  ${OD_ACCOUNT_HOME:+OD_ACCOUNT_HOME="$OD_ACCOUNT_HOME"} \
   OD_CLAUDE="$claude" OD_CODEX="$codex" "$daemon" </dev/null &
 pid=$!
 for ((i=0; i<100; i++)); do

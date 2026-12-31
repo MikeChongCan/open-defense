@@ -19,8 +19,8 @@ async function session(t, action) {
     : '/bin/sleep 60 &\necho "child $!"\nwait\n'
   writeFileSync(file, '#!/bin/sh\necho "started $$"\n' + work)
   chmodSync(file, 0o700)
-  const host = spawn(process.execPath, [join(guard, 'srt-host/host.ts'), project, home, file,
-    guard, home, '', root], {
+  const host = spawn(process.execPath, [join(guard, 'test/srt-host/host.ts'), project, home, file,
+    guard, home, ''], {
     cwd: guard, detached: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
     env: { HOME: root, PATH: '/usr/bin:/bin', TMPDIR: join(root, 'proxy') },
   })

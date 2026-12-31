@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setDefaultCACertificates } from 'node:tls'
 import { setTimeout as wait } from 'node:timers/promises'
-import { generateCa } from '../../.build/srt-host/node_modules/@anthropic-ai/sandbox-runtime/dist/index.js'
-import { prepare } from '../../.build/srt-host/sandbox.mjs'
+import { generateCa } from '../../.build/test/srt-host/node_modules/@anthropic-ai/sandbox-runtime/dist/index.js'
+import { prepare } from '../../.build/test/srt-host/sandbox.mjs'
 
 const root = process.env.HOME
 const project = join(root, 'project')
@@ -41,7 +41,7 @@ origin.on('upgrade', (_, socket) => { upgrades++; socket.destroy() })
 origin.listen(0, '127.0.0.1')
 await once(origin, 'listening')
 const { port } = origin.address()
-const paths = { project, home: join(root, 'home'), account: root, guard: realpathSync('.build'),
+const paths = { project, home: join(root, 'home'), guard: realpathSync('.build'),
   executable: realpathSync(process.execPath) }
 copyFileSync(join(import.meta.dirname, 'stream-client.mjs'), join(project, 'client.mjs'))
 let sandbox, child

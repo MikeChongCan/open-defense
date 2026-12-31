@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { prepare } from '../../.build/srt-host/sandbox.mjs'
+import { SandboxManager as srt } from '../../.build/test/srt-host/node_modules/@anthropic-ai/sandbox-runtime/dist/index.js'
+import { prepare, profile } from '../../.build/test/srt-host/sandbox.mjs'
 
 const guard = realpathSync('.build')
 // A synthetic account home. These tests never open the profile of a real user.
@@ -38,7 +40,8 @@ async function attempt(t, name, target, contained) {
   writeFileSync(executable, script)
   chmodSync(executable, 0o700)
   if (contained) {
-    const sandbox = await prepare({ project, home, account, executable, guard }, [],
+    process.env.HOME = account // The test form takes it as the account home.
+    const sandbox = await prepare({ project, home, executable, guard }, [],
       async () => false, async () => ({ action: 'deny' }))
     try {
       await sandbox.check()
@@ -65,4 +68,25 @@ for (const [name, target] of Object.entries(cases))
 test('a project that the account profile loads as a whole does not start', async t => {
   await assert.rejects(attempt(t, '.claude/skills/whole', '.', true), { outcome: 'protected-path' })
   process.chdir(guard)
+})
+
+test('the Keychain folder of the real account stays denied with another account home', { timeout: 30000 }, async t => {
+  const root = mkdtempSync('/private/tmp/od-account-')
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const [project, home, executable] = ['project', 'home', 'agent'].map(name => join(root, name))
+  for (const folder of [project, home]) mkdirSync(folder)
+  writeFileSync(executable, script)
+  process.env.HOME = root
+  const { config } = await profile({ project, home, executable, guard }, async () => ({ action: 'deny' }))
+  await srt.initialize(config, async () => false, false)
+  t.after(() => srt.reset())
+  const text = await srt.wrapWithSandbox('true', '/bin/sh', undefined, undefined, { commandId: 'x', commandText: 'x' })
+  for (const base of [userInfo().homedir, root, home]) for (const kind of ['read', 'write']) {
+    const place = '"' + base + '/Library/Keychains"'
+    const rules = text.split(/\n(?=\()/)
+    const deny = rules.findLastIndex(rule => rule.startsWith('(deny file-' + kind + '*') && rule.includes(place))
+    assert.ok(deny > 0, kind + ' ' + place)
+    // Only a rule for this place could open it again after the last deny.
+    assert.ok(!rules.slice(deny).some(rule => rule.startsWith('(allow file-' + kind) && rule.includes(place)))
+  }
 })

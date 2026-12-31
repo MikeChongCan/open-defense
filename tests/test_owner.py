@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import termios
 import unittest
 
-from support import environment
+from support import BUILD, environment
 
 
 class OwnerHarness(unittest.TestCase):
@@ -18,7 +18,7 @@ class OwnerHarness(unittest.TestCase):
             master, slave = pty.openpty()
             try:
                 result = subprocess.run([check, "--transport-only"],
-                                        env=environment(Path(tmp), Path("/usr/bin/true")),
+                                        env=dict(environment(Path(tmp), Path("/usr/bin/true")), OD_BUILD=str(BUILD)),
                                         stdin=slave, stdout=slave, stderr=subprocess.PIPE, timeout=20)
                 self.assertEqual(result.returncode, 2, result.stderr)
                 os.set_blocking(master, False)
@@ -40,7 +40,7 @@ class OwnerHarness(unittest.TestCase):
             master, slave = pty.openpty()
             try:
                 before = termios.tcgetattr(slave)
-                result = subprocess.run([tests / "proof/owner"], env=environment(Path(tmp), exe),
+                result = subprocess.run([tests / "proof/owner"], env=dict(environment(Path(tmp), exe), OD_BUILD=str(BUILD)),
                                         stdin=slave, stdout=slave, stderr=subprocess.PIPE, timeout=30)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 # Darwin sets PENDIN on re-entering canonical mode. A queue

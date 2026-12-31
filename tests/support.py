@@ -7,14 +7,16 @@ import socket
 from subprocess import DEVNULL, PIPE, Popen, TimeoutExpired
 import time
 
-BUILD = Path(__file__).resolve().parents[1] / ".build"
+# scripts/build-test makes this copy of the release. Only its account.mjs differs:
+# it takes HOME as the account home, and refuses the home of a real user.
+BUILD = Path(__file__).resolve().parents[1] / ".build/test"
+RELEASE = BUILD.parent / "open-defense-daemon"
 CLI = BUILD / "open-defense"
 DAEMON = BUILD / "open-defense-daemon"
 
 
 def environment(root, executable=None):
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(root), "OD_STATE": str(root / "state"),
-           "OD_ACCOUNT_HOME": str(root)}
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(root), "OD_STATE": str(root / "state")}
     if executable:
         env.update(OD_CLAUDE=str(executable), OD_CODEX=str(executable))
     return env

@@ -6,8 +6,8 @@ import { realpathSync } from 'node:fs'
 import { createServer } from 'node:https'
 import { join } from 'node:path'
 import { setDefaultCACertificates } from 'node:tls'
-import { generateCa } from '../../.build/srt-host/node_modules/@anthropic-ai/sandbox-runtime/dist/index.js'
-import { prepare } from '../../.build/srt-host/sandbox.mjs'
+import { generateCa } from '../../.build/test/srt-host/node_modules/@anthropic-ai/sandbox-runtime/dist/index.js'
+import { prepare } from '../../.build/test/srt-host/sandbox.mjs'
 import { candidates } from './login-cases.mjs'
 
 const root = process.env.HOME
@@ -44,7 +44,7 @@ function stop() {
 }
 try {
   process.env[name] = marker
-  const paths = { project: join(root, 'project'), home: join(root, 'home'), account: root,
+  const paths = { project: join(root, 'project'), home: join(root, 'home'),
     executable: realpathSync(binary), guard: realpathSync('.build') }
   sandbox = await prepare(paths, args, async target => local(target), async (request, info) => {
     const ok = local(info?.target) && info.scheme === 'https' && request.method === 'POST' &&

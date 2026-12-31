@@ -196,6 +196,14 @@ class Links(GitCase):
                          ["Header.js", "next", "next/Heading", "next/Heading/index.js"])
         self.assertEqual((project / "components/next/Heading/index.js").read_text(), "new\n")
 
+    def test_a_path_that_looks_like_the_sandbox_command_has_a_reason(self):
+        project = self.root / "x' /bin/sh -c y/project"
+        self.repository(project)
+        result = self.run_contained(project, "echo ran > marker")
+        self.assertEqual(result.returncode, 125)
+        self.assertIn(b"Rename the folder", result.stderr)
+        self.assertFalse((project / "marker").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

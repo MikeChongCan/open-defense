@@ -1,0 +1,9 @@
+#!/bin/bash
+# Make the test form from the finished release in .build. The two differ in one
+# file: the helper's account.mjs. Never ship .build/test.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+rm -rf .build/test
+mkdir .build/test
+cp -cR .build/open-defense .build/open-defense-daemon .build/srt-host .build/test/
+cp tests/host/account.mjs .build/test/srt-host/account.mjs

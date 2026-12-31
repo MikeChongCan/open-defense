@@ -102,6 +102,13 @@ Two of the new tests, 500 separate targets and one crowded folder, did not run o
 A project with 20,000 folders and 160,000 files, with one hard link of `CLAUDE.md`, started in 4.5 s and 3.5 s with a load
 average of about 115. One `sandbox-exec` start with 1,500 separate path rules took 67 s. The same paths as patterns took 0.39 s.
 
+The test variable for the account home was then removed from the release. The daemon refuses to start with it. Tests use a
+copy of the release with one other file. No test starts a session with the release, so the link scan of a real account
+home is not proven. One early test run used an old helper by mistake and scanned the folder names and link targets of the real
+profiles. Each scan stopped at the 9 second limit on a busy Mac. A session of a user with large profiles can thus fail
+to start with "too many files". The two tests with 1,500 and 2,100 links passed
+earlier the same day, but then also reached this limit in the last full run and in two repeats, at load averages from 95 to 170.
+
 Still open: files that an instruction file imports with `@path`, scripts that a hook calls (a test script of the review
 ran one), programs that git settings name, symbolic links from other places in the account home, and a deleted database,
 which returns to the default policy.
