@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install verified Blood toolchain
+        run: bash .github/ci/install-blood.sh
+      - name: Fetch locked packages
+        run: |
+          blood pkg fetch
+          git diff --exit-code -- package.lock
+      - run: blood check --frozen
+      - run: blood lint --frozen
+      - run: blood test --frozen
+      - name: Build clients
+        run: |
+          mkdir -p .build
+          blood build od_cli.main --frozen -o .build/open-defense
+          blood build od_desktop.main --frozen -o .build/open-defense-desktop
