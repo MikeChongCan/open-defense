@@ -36,14 +36,9 @@ jobs:
           blood build od_desktop.main --frozen -o .build/open-defense-desktop
           blood build od_daemon.main --frozen -o .build/open-defense-daemon
           scripts/login-plist
-      - name: Test the local daemon
-        run: python3 -B -m unittest discover -s tests -p 'test_daemon.py' -v
       - name: Build the pinned helper and check the wire schema
         run: |
           source/srt-host/build.sh
           .build/srt-host/node source/packages/protocol/generate.mjs --check
-      - name: Test srt-host on macOS
-        run: |
-          .build/srt-host/node --test tests/host/*.test.mjs
-          tests/proof/run stream short
-          tests/proof/run stream ws
+      - name: Test the daemon, srt-host and synthetic contained agents
+        run: scripts/test-core

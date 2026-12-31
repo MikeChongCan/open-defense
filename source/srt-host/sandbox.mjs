@@ -8,7 +8,7 @@ const system = [
   '/System/Library', '/usr/bin', '/usr/lib', '/usr/libexec', '/usr/share', '/bin',
   '/Library/Developer/CommandLineTools', '/dev/null', '/dev/zero', '/dev/urandom',
   '/dev/random', '/dev/fd', '/private/etc/hosts', '/private/etc/ssl',
-  '/private/etc/services', '/private/etc/resolv.conf', '/private/etc/protocols',
+  '/private/etc/services', '/private/etc/resolv.conf', '/private/etc/protocols', '/private/var/select/sh',
 ]
 const protectedNames = ['.git/hooks', '.git/config', '.claude', '.agents', '.codex',
   '.mcp.json', '.claude.json', 'AGENTS.md', 'CLAUDE.md']

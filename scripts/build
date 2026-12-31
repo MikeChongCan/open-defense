@@ -1,0 +1,16 @@
+#!/bin/bash
+# Build the entire local bundle without starting any service or GUI.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.blood/bin:$PATH"
+mkdir -p .build
+blood pkg fetch
+blood check --frozen
+blood lint --frozen
+blood test --frozen
+blood build od_cli.main --frozen -o .build/open-defense
+blood build od_desktop.main --frozen -o .build/open-defense-desktop
+blood build od_daemon.main --frozen -o .build/open-defense-daemon
+scripts/login-plist
+source/srt-host/build.sh
+.build/srt-host/node source/packages/protocol/generate.mjs --check
