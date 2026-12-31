@@ -155,3 +155,12 @@ References for the candidates are [Claude Code authentication](https://code.clau
 [Codex authentication](https://github.com/openai/codex/blob/main/codex-rs/login/src/auth/manager.rs)
 and the [Codex local test endpoint](https://github.com/openai/codex/blob/main/codex-rs/core/tests/common/test_codex_exec.rs).
 Verify the installed versions on the QA Mac.
+
+## Fresh profile regression
+
+[Codex requires an explicit CODEX_HOME to exist](https://github.com/openai/codex/blob/main/codex-rs/utils/home-dir/src/lib.rs).
+Before the fix the private profile had no agent configuration directory, and
+a symlink there did not stop a stand-in. Both tests failed. The daemon now
+checks a private 0700 directory for the selected CLI before launch. Both
+stand-ins wrote a synthetic state file there and the symlink test stopped
+before the program ran. The owner transport fixture uses fresh directories too.

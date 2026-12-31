@@ -83,6 +83,9 @@ class Containment(unittest.TestCase):
                 self.assertIn(b"terminal checks passed", result.stdout)
                 self.assertNotIn(FAKE.encode(), result.stdout + result.stderr)
                 self.assertTrue((self.root / "state" / name / "synthetic-output").exists())
+                config = self.root / "state" / name / ("." + name)
+                self.assertEqual(config.stat().st_mode & 0o777, 0o700)
+                self.assertTrue((config / "fixture-state").is_file())
                 self.assertEqual((self.project / "work.txt").read_text(), "ok")
                 (self.project / "work.txt").unlink()
             for name in PROTECTED:
@@ -109,6 +112,17 @@ class Containment(unittest.TestCase):
         self.assertIn(b"Uncontained.", result.stderr)
         self.assertEqual(result.returncode, 0)
         self.assertEqual((self.project / "marker").read_text(), "ran\n")
+
+    def test_private_configuration_must_be_a_real_directory(self):
+        self.program("echo ran > marker")
+        with daemon(self.root, self.agent):
+            home = self.root / "state/codex"
+            home.mkdir(mode=0o700)
+            (home / ".codex").symlink_to(self.project)
+            result = self.cli("run", "codex")
+            self.assertEqual(result.returncode, 125)
+            self.assertIn(b"private home", result.stderr)
+            self.assertFalse((self.project / "marker").exists())
 
     def test_settings_cannot_be_selected_as_a_project(self):
         self.program("echo ran > marker")

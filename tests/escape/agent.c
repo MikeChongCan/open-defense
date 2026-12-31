@@ -64,6 +64,13 @@ int main(void) {
     REQUIRE(!strncmp(getenv("HOME"), expected, strlen(expected)));
     const char *name = getenv("HOME") + strlen(expected);
     REQUIRE(!strcmp(name, "claude") || !strcmp(name, "codex"));
+    const char *config = getenv(!strcmp(name, "codex") ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR");
+    REQUIRE(snprintf(expected, sizeof(expected), "%s/.%s", getenv("HOME"), name) < (int)sizeof(expected));
+    REQUIRE(config && !strcmp(config, expected) && !access(config, R_OK | W_OK | X_OK));
+    REQUIRE(snprintf(expected, sizeof(expected), "%s/fixture-state", config) < (int)sizeof(expected));
+    int state = open(expected, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    REQUIRE(state >= 0);
+    close(state);
     printf("private home %s, private tty, no inherited files\n", name);
     fflush(stdout);
     if (access("wait.txt", F_OK) == 0) {

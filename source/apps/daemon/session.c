@@ -66,14 +66,17 @@ int32_t od_spawn(const uint8_t *root, size_t root_n, const uint8_t *cwd, size_t 
     if (!absolute(bin, bin_n, executable) || access(executable, X_OK)) return -2;
     char *guard = dirname(real);
     if (!guard || strlen(guard) > PATH_MAX - 32 || strlen(state) > PATH_MAX - 32) return -1;
-    char node[PATH_MAX], helper[PATH_MAX], home[PATH_MAX], tmp[PATH_MAX], proxy[PATH_MAX];
+    char node[PATH_MAX], helper[PATH_MAX], home[PATH_MAX], tmp[PATH_MAX], proxy[PATH_MAX], config[PATH_MAX];
     snprintf(node, sizeof(node), "%s/srt-host/node", guard);
     snprintf(helper, sizeof(helper), "%s/srt-host/host.ts", guard);
     snprintf(home, sizeof(home), "%s/%s", state, agent == 1 ? "claude" : "codex");
+    // An explicit CODEX_HOME must already be a directory on first launch.
+    snprintf(config, sizeof(config), "%s/%s", home, agent == 1 ? ".claude" : ".codex");
     snprintf(tmp, sizeof(tmp), "%s/tmp", home);
     snprintf(proxy, sizeof(proxy), "%s/proxy", state);
     if (access(node, X_OK) || access(helper, R_OK)) return -3;
-    if (!od_private_dir(home) || !od_private_dir(tmp) || !od_private_dir(proxy)) return -5;
+    if (!od_private_dir(home) || !od_private_dir(config) ||
+        !od_private_dir(tmp) || !od_private_dir(proxy)) return -5;
 
     char host_home[PATH_MAX + 8], host_tmp[PATH_MAX + 8];
     snprintf(host_home, sizeof(host_home), "HOME=%s", state);
