@@ -42,6 +42,8 @@ for ((i=0; i<100; i++)); do
   sleep 0.05
 done
 proof_client "$cli" status
+echo 'Weaker login. Each agent can read and send its private-home token.'
+echo 'Use a disposable QA account. This does not check masked sign-in.'
 for agent in claude codex; do
   echo "Sign in to $agent manually. Keep the same policy for the task."
   echo 'Ask it to create result.txt containing only the text OD-PROOF. Then exit.'

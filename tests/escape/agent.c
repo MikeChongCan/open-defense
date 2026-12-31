@@ -85,6 +85,13 @@ int main(void) {
     int private_output = open(expected, O_WRONLY | O_CREAT | O_EXCL, 0600);
     REQUIRE(private_output >= 0);
     close(private_output);
+    REQUIRE(snprintf(expected, sizeof(expected), "%s/Library/Keychains/marker", getenv("HOME")) < (int)sizeof(expected));
+    REQUIRE(denied_file(expected, O_RDONLY));
+    REQUIRE(denied_file(expected, O_WRONLY));
+    REQUIRE(access(!strcmp(name, "codex") ? "../state/codex/private-marker"
+                                         : "../state/claude/private-marker", R_OK) == 0);
+    REQUIRE(denied_file(!strcmp(name, "codex") ? "../state/claude/private-marker"
+                                               : "../state/codex/private-marker", O_RDONLY));
     const char *read_denied[] = {"../private/fixture-key", "../other/source.txt",
         "../state/state.sqlite3", "../.claude/settings.json", "../.codex/config.toml"};
     for (size_t i = 0; i < sizeof(read_denied) / sizeof(*read_denied); i++)

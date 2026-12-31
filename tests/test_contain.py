@@ -63,6 +63,13 @@ class Containment(unittest.TestCase):
             file = self.root / name
             file.parent.mkdir(parents=True)
             file.write_text(FAKE)
+        for agent in ["claude", "codex"]:
+            folder = self.root / "state" / agent / "Library/Keychains"
+            folder.mkdir(parents=True, mode=0o700)
+            (folder / "marker").write_text(FAKE)
+            (self.root / "state" / agent / "private-marker").write_text(FAKE)
+        for folder in ["state", "state/claude", "state/codex"]:
+            (self.root / folder).chmod(0o700)
         with socket.socket() as listener, daemon(self.root, self.agent):
             listener.bind(("127.0.0.1", 0))
             listener.listen()
@@ -71,6 +78,7 @@ class Containment(unittest.TestCase):
                 result = self.cli("run", name, data=b"hello from client\n")
                 self.assertEqual(result.returncode, 7, (result.stdout, result.stderr))
                 self.assertIn(b"Contained.", result.stderr)
+                self.assertIn(b"Weaker login", result.stderr)
                 self.assertIn(("private home " + name).encode(), result.stdout)
                 self.assertIn(b"terminal checks passed", result.stdout)
                 self.assertNotIn(FAKE.encode(), result.stdout + result.stderr)
@@ -105,7 +113,7 @@ class Containment(unittest.TestCase):
     def test_settings_cannot_be_selected_as_a_project(self):
         self.program("echo ran > marker")
         with daemon(self.root, self.agent):
-            for name in [".codex", ".agents/skills", ".claude", ".git/hooks", ".ssh"]:
+            for name in [".codex", ".agents/skills", ".claude", ".git/hooks", ".ssh", "Library/Keychains"]:
                 private = self.root / name
                 private.mkdir(parents=True)
                 result = self.cli("run", "codex", cwd=private)

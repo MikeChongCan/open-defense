@@ -3,7 +3,7 @@
 Open Defense protects a developer's code and secrets from their own coding agents. Read
 [VISION.md](VISION.md) for the product, its limits and the scope of the first release.
 
-**Status: design proofs.** See [ROADMAP.md](ROADMAP.md). The desktop proof uses synthetic events.
+**Experimental build.** See [ROADMAP.md](ROADMAP.md). The desktop proof uses synthetic events.
 Do not use this build to protect real data.
 
 ## How we work
@@ -21,12 +21,17 @@ Before you write Blood code, read the skill in `.agents/skills/blood/` (`.claude
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
-blood pkg fetch                                      # first time only
-blood check && blood lint && blood test              # run before each commit
-blood build od_cli.main -o .build/open-defense
-blood build od_desktop.main -o .build/open-defense-desktop
-.build/open-defense                                  # prints: Hello, world!
+scripts/check-file-size
+scripts/build                  # fetch, check, lint, test and build the three binaries and helper
+scripts/test-core              # synthetic sessions and local proxy proofs
+.build/open-defense --help
 ```
+
+Run `blood check --frozen && blood lint --frozen && blood test --frozen` before
+each commit. Run `.build/srt-host/node source/packages/protocol/generate.mjs`
+after a change to `schema.json`. CI checks that the generated files match.
+The build generates a launchd property list in `.build/`. It does not install
+or register a login job. See [the QA checks](tests/proof/RESULTS.md).
 
 `workspace.blood` pins the compiler. The skill is a copy of `share/skill` from that toolchain, plus the MIT license file.
 Replace it when you change the compiler version. Do not edit it by hand.
@@ -124,7 +129,13 @@ Define all messages in one schema. Generate the Blood and TypeScript types from 
 ```text
 source/apps/cli/           od_cli: command line client
 source/apps/desktop/       od_desktop: desktop client
+source/apps/daemon/        od_daemon: policy, sessions, single writer
+source/packages/ipc/       od_ipc: Unix socket client
+source/packages/store/     od_store: system SQLite
 source/packages/protocol/  od_protocol: shared types, no host access
+source/srt-host/           Node helper, exact versions and a lockfile
+tests/escape/              synthetic contained programs
+tests/proof/               design tests and results
 .agents/skills/            skills for coding agents
 ```
 
@@ -134,10 +145,7 @@ packages in both folders. Package names start with `od_`.
 Planned. Create each folder together with its first working code:
 
 ```text
-source/apps/daemon/        policy, sessions, storage
 source/apps/scanner/       hostile file parsers, run as a separate process
-source/srt-host/           Node helper, exact versions and a lockfile
-tests/escape/              sandbox escape tests
 tests/fixtures/            planted skills, hooks, MCP settings and transcripts
 ```
 
@@ -154,8 +162,8 @@ A change that breaks one of these rules is a bug, even if all tests pass.
    signature of the app, and the user confirms with Touch ID or the password.
 3. **Deny reads first.** srt allows all reads by default. Deny `/`, then allow the project, the system
    toolchain and the agent's private home. Denying only the user's home leaves other volumes open.
-4. **Give each agent a private home.** It holds the agent's own login, state and transcripts. The user's
-   real agent settings are never writable from the sandbox.
+4. **Give each agent a private home.** It holds state and transcripts. Only the weaker login
+   stores a credential there. Never expose the user's login Keychain or writable agent settings.
 5. **Protect files that run later.** In the project, deny writes to `.git/hooks`, `.git/config`, and
    hook, skill and MCP files. srt protects some of these, but not all.
 6. **Give a clean environment.** Pass only named variables. Never pass the full host environment.
@@ -169,6 +177,40 @@ A change that breaks one of these rules is a bug, even if all tests pass.
     Its findings never change policy.
 11. **State what is unknown.** If content or a process cannot be seen, record `unknown`. Never show it
     as safe.
+
+## Logins and the Keychain
+
+Never give a contained agent the user's login Keychain. srt 0.0.84 always allows
+the Keychain services. It cannot select which items an agent can read. Deny
+`~/Library/Keychains` in the account home and the private home. Resolve the
+account home through the OS because the helper runs with a different `HOME`.
+Test the login and data-protection Keychains separately with disposable markers.
+A separate Keychain file per agent still exposes its token and does not cover the
+data-protection Keychain.
+
+The preferred design keeps one Keychain item per agent outside the sandbox.
+Only the signed daemon can read it. Give the agent a placeholder through
+`credentials.envVars` with `mode: "mask"`. Require `tlsTerminate` and one
+exact API host in `injectHosts`. The proxy replaces the placeholder only there.
+Never inject over plaintext. Never put a credential in argv, a log or SQLite.
+
+- For Claude Code, the owner creates a token with `claude setup-token`.
+  Prove the CLI accepts a masked `CLAUDE_CODE_OAUTH_TOKEN`.
+- For Codex, test which login accepts a masked environment value. The API-key
+  candidate is `OPENAI_API_KEY`. If ChatGPT needs a refreshable file, use the
+  weaker login in the Codex private home.
+- The fallback is a fresh, separate login in the agent's own private home.
+  Label it **Weaker login** in the UI. The agent can read and send its own token.
+  Never import an existing profile.
+
+Only the loopback proof currently supplies a masked value. It generates fake
+data. The signed credential store and acceptance by the two CLIs are unverified.
+The current clients label the private-home fallback. Do not put a real token in
+the test harness.
+
+The first release contains command-line agents only. Keep Open Defense's own
+desktop controller outside the sandbox. The srt profile denies WindowServer and
+an Electron app's sandbox cannot start inside it.
 
 ## Facts about srt
 
@@ -197,8 +239,8 @@ srt or macOS update.
 - `enableWeakerNetworkIsolation` opens a possible leak through `trustd`. Keep it off. Some Go tools will
   then fail to verify certificates.
 - The login Keychain is readable by default, and srt has no setting for the Keychain services
-  ([issue 755](https://github.com/anthropics/sandbox-runtime/issues/755), open). The reported workaround is
-  to deny reads of `~/Library/Keychains`. It is not proven for the data-protection Keychain. The escape
+  ([issue 755](https://github.com/anthropics/sandbox-runtime/issues/755), open). The explicit file deny
+  blocked the planted login marker. The data-protection Keychain remains unverified. The escape
   test must cover both. A missing entitlement is an unknown result. Use a dedicated,
   entitled QA build and an isolated Mac account before trusting real agent logins.
   A missing DNS event is also unknown. Never infer OS denial from a failed lookup.

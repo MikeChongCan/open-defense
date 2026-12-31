@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { accessSync, constants, realpathSync, statSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { join, relative, isAbsolute } from 'node:path'
 import { generateCa, SandboxManager as srt } from '@anthropic-ai/sandbox-runtime'
 
@@ -24,11 +25,16 @@ const inside = (base, child) => {
 export class InvalidProject extends Error {}
 
 export function profile({ project, home, executable, guard, state }, filterRequest) {
+  // The helper and agent both have a private HOME. Resolve the account's
+  // login directory from the OS without opening a Keychain or reading items.
+  const login = join(userInfo().homedir, 'Library/Keychains')
+  const keychains = [login, join(home, 'Library/Keychains')].map(literal)
   for (const path of [project, home, executable, guard]) {
     if (!isAbsolute(path) || path === '/' || realpathSync(path) !== path || /[\0-\x1f*?[\]]/.test(path))
       throw new InvalidProject('Use separate, canonical paths without control or glob characters')
   }
-  if (project.split('/').some(part => privateFolders.has(part.toLowerCase())))
+  if (project.split('/').some(part => privateFolders.has(part.toLowerCase())) ||
+      [project, home, executable].some(path => inside(path, login) || inside(login, path)))
     throw new InvalidProject('An agent settings or key folder cannot be a project')
   if (!statSync(project).isDirectory() || !statSync(home).isDirectory() ||
       !statSync(executable).isFile() || inside(project, home) || inside(home, project) ||
@@ -45,10 +51,10 @@ export function profile({ project, home, executable, guard, state }, filterReque
   }
   return {
     filesystem: {
-      denyRead: ['/'],
+      denyRead: ['/', ...keychains],
       allowRead: [...system, project, home, executable].map(literal),
       allowWrite: [project, home].map(literal),
-      denyWrite,
+      denyWrite: [...denyWrite, ...keychains],
       allowGitConfig: false,
     },
     network: {
@@ -80,13 +86,30 @@ const numericProxy = proxyVars.map(name =>
   '="${' + name + '%localhost:*}127.0.0.1:${' + name + '##*:}" ;; esac'
 ).join('\n') + '\n'
 
-export async function prepare(paths, args, ask, filter) {
+export async function prepare(paths, args, ask, filter, maskedLogin) {
   if (process.platform !== 'darwin' || process.arch !== 'arm64' || process.versions.node !== '24.24.0' ||
       !srt.isSupportedPlatform() || process.env.SANDBOX_RUNTIME)
     throw new Error('Unsupported sandbox environment')
   process.chdir(paths.project)
   process.env.CLAUDE_CODE_TMPDIR = join(paths.home, 'tmp')
   const config = profile(paths, filter)
+  // An explicit, single TLS host is mandatory. The daemon does not yet
+  // provision credentials. Only the synthetic proof supplies a login.
+  if (maskedLogin) {
+    const { name, host } = maskedLogin
+    if (!['CLAUDE_CODE_OAUTH_TOKEN', 'OPENAI_API_KEY'].includes(name) ||
+        host !== 'localhost' || !process.env[name]?.startsWith('OD-SYNTHETIC-'))
+      throw new Error('No synthetic login available')
+    config.credentials = {
+      envVars: [{ name, mode: 'mask', injectHosts: [host] }],
+      allowPlaintextInject: false,
+    }
+  }
+  const verifyWrapper = wrapped => {
+    if (!wrapped.includes('/usr/bin/sandbox-exec') ||
+        (maskedLogin && wrapped.includes(process.env[maskedLogin.name])))
+      throw new Error('Sandbox wrapper unavailable')
+  }
   try {
     await srt.initialize(config, ask, false)
     const ca = srt.getMitmCA()
@@ -102,13 +125,13 @@ export async function prepare(paths, args, ask, filter) {
     const command = gate + numericProxy + 'exec ' + [paths.executable, ...args].map(quote).join(' ')
     const wrapped = await srt.wrapWithSandbox(command, '/bin/sh', undefined, undefined,
       { commandId: 'agent', commandText: 'agent' })
-    if (!wrapped.includes('/usr/bin/sandbox-exec') || wrapped === command)
-      throw new Error('Sandbox wrapper unavailable')
+    verifyWrapper(wrapped)
+    if (wrapped === command) throw new Error('Sandbox wrapper unavailable')
     return {
       async check() {
         const check = await srt.wrapWithSandbox(gate + 'exec /usr/bin/true', '/bin/sh', undefined,
           undefined, { commandId: 'preflight', commandText: 'preflight' })
-        if (!check.includes('/usr/bin/sandbox-exec')) throw new Error('No sandbox')
+        verifyWrapper(check)
         const child = spawn('/bin/sh', ['-c', 'exec ' + check], {
           cwd: paths.project, env: agentEnv(paths.home), stdio: 'ignore', timeout: 5000, killSignal: 'SIGKILL',
         })

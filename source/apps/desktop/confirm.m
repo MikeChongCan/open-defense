@@ -13,7 +13,9 @@ bool od_confirm(int32_t agent, int32_t mode) {
         NSString *network = mode == 0 ? @"offline" : @"provider-only network";
         NSString *reason = [NSString stringWithFormat:@"set the network policy for %@ to %@",
                                                        name, network];
-        NSString *change = [NSString stringWithFormat:@"%@ network policy: %@.", name, network];
+        NSString *change = [NSString stringWithFormat:
+            @"Set %@ to %@.\n\nWeaker login. This agent can read and send its own private-home token.",
+            name, network];
 
         LAContext *context = [[LAContext alloc] init];
         context.touchIDAuthenticationAllowableReuseDuration = 0;

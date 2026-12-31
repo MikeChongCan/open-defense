@@ -30,6 +30,7 @@ class OwnerHarness(unittest.TestCase):
                 self.assertEqual(termios.tcgetattr(slave), before)
                 os.set_blocking(master, False)
                 output = os.read(master, 8192)
+                self.assertIn(b"Weaker login", output)
                 for agent in (b"claude", b"codex"):
                     self.assertIn(b"Task output matched for " + agent, output)
                 self.assertEqual(result.stderr.count(b"Contained."), 2)

@@ -27,6 +27,7 @@ priv fn execute(cmd: od_protocol.Command) -> u8
         },
         "running" if cmd.op == "run" => {
             std.sys.Stdio.eprintln("Contained. DNS coverage unknown. WebSocket upgrades denied. Account checks unavailable.")
+            std.sys.Stdio.eprintln("Weaker login. This agent can read and send its own private-home token.")
             if !Terminal.relay(fd) { return failure("Private terminal disconnected. Session stopped.") }
             let result = od_ipc.response(fd)
             if result.status == "exited" && result.code <= 255 { return result.code.to_u8() }

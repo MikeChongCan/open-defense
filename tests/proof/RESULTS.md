@@ -71,3 +71,55 @@ the test resolver on this Mac only. Keep DNS coverage unknown.
 The protected-directory regression initially started the stand-in when the
 synthetic project itself was named `.codex`. The revised policy refused all five
 settings, Git hook and key folder cases. The normal project still passed.
+
+## Final profile check
+
+Repeat the same 1,800-record, 1 Hz, 2,000 ms maximum stream on the Mac above
+after adding the startup read check. Repeat the synthetic Keychain controls
+with this profile. The data-protection check still requires the correct entitlement.
+
+Use the same limits for a further run after explicitly denying both Keychain
+directories. Use a fake file at the private-home Keychain path for each agent.
+Require both a denied read and a denied write, while ordinary private-home
+output still works. Check both planted Keychain controls again.
+
+For each login candidate, send a generated test value through a masked
+environment variable to a loopback HTTPS service under two different host
+names. Both requests must arrive. Only the exact injection host may receive the
+value. Check the synthetic process environment, arguments, process listing,
+files and output for the value. The limit is zero occurrences in these checks.
+No agent login, external API or real credential is part of this test.
+
+The private-home fixture could read the planted file before the explicit deny.
+With the new profile, reads and writes failed for both agents. Ordinary
+private files worked and each agent was denied the other agent's marker. All
+six protected project roots were rejected. The Keychain tests after the
+startup check and after the explicit deny both returned the same results as
+above. The login marker was removed in both runs. Apple documents
+[-34018 as a missing entitlement](https://developer.apple.com/documentation/security/errsecmissingentitlement).
+Do not infer data-protection Keychain isolation from a failed setup.
+
+## Masked login proof
+
+Run `tests/proof/run login claude` and `tests/proof/run login codex` after
+building. Each uses a stand-in and a new fake value. It checks the wrapper
+and the waiting child's command line, the child's environment and arguments,
+project and temporary files, a simulated client cache, stdout and stderr.
+No other process is inspected.
+
+| Candidate variable | HTTPS localhost | HTTPS 127.0.0.1 on the same port | Marker in the sandbox checks |
+|---|---|---|---|
+| `CLAUDE_CODE_OAUTH_TOKEN` | Test value | Same placeholder as the client | 0 |
+| `OPENAI_API_KEY` | Test value | Same placeholder as the client | 0 |
+
+Both runs saw two HTTPS filter calls and checked three files each. This tests
+the srt substitution mechanism. The signed daemon's Keychain items and actual
+CLI acceptance remain unverified. **Needs owner** for Claude Code's
+`claude setup-token` flow and for determining which Codex login works. Do not
+put real credentials in these proofs. If the ChatGPT flow needs a file that
+refreshes, use a separate login in the Codex private home.
+
+`tests/proof/owner` exercises only the weaker, fresh private-home fallback.
+Each agent can read and send its own token. The CLI and the desktop approval
+dialog display that warning. Native stand-ins completed both fixed tasks and
+the terminal settings were restored. The dialog still needs a QA Mac.
