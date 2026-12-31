@@ -72,6 +72,9 @@ Earlier versions of the roadmap and the QA checklist said that the private PTY p
 | Private home | Project A could write settings files in a home that all projects shared | Settings cannot be written. Project B sees only the login |
 | Crash in the first start | Each later start failed | The daemon starts after SIGKILL at three points |
 
+These results cover only the cases in the tests. A second review on the same day ran a hook outside the sandbox when the
+hook, or the hooks folder, was a symbolic link to a file in the project. That case is open.
+
 Two more facts came from this work:
 
 - `clonefile` on a folder copied `.git` to a name with writable settings, also with every `.git` denied by name.

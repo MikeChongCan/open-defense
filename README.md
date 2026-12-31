@@ -11,6 +11,10 @@ written in [Blood](https://github.com/anomalyco/blood).
 
 ## Limits of this build
 
+- **Known escape: git hooks that are symbolic links.** If a hook or a hooks folder links to a file in the project,
+  the agent can change that file, and git runs it outside the sandbox on your next commit. Settings and skills
+  that are links have the same problem. A fix is in progress.
+- **The login file is shared between projects.** A hostile project can replace the login that your other projects use.
 - **A contained agent cannot commit.** Each `.git` file or folder in the project is read-only for it, and it
   cannot create a repository. Read the diff, then commit outside the sandbox.
 - **Read the diff before you run anything.** The agent can still change files that run later, for example
