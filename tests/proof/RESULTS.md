@@ -103,11 +103,31 @@ A project with 20,000 folders and 160,000 files, with one hard link of `CLAUDE.m
 average of about 115. One `sandbox-exec` start with 1,500 separate path rules took 67 s. The same paths as patterns took 0.39 s.
 
 The test variable for the account home was then removed from the release. The daemon refuses to start with it. Tests use a
-copy of the release with one other file. No test starts a session with the release, so the link scan of a real account
-home is not proven. One early test run used an old helper by mistake and scanned the folder names and link targets of the real
-profiles. Each scan stopped at the 9 second limit on a busy Mac. A session of a user with large profiles can thus fail
-to start with "too many files". The two tests with 1,500 and 2,100 links passed
+copy of the release with one other file. No test starts a session with the release, so the rules for links in a real
+account home are not proven. One early test run used an old helper by mistake and scanned the folder names and link targets of the real
+profiles. Each scan stopped at the 9 second limit on a busy Mac. The next section has the fix. The two tests with 1,500 and 2,100 links passed
 earlier the same day, but then also reached this limit in the last full run and in two repeats, at load averages from 95 to 170.
+
+### Scan time
+
+`tests/proof/run scan` makes synthetic folders with the counts of a large real profile: 64,296 folders and 646 symbolic links.
+Times are for the scan only, at least three runs each, on the same Mac with load averages from 105 to 290 before and from 40 to 170 after.
+
+| Case | Before | After |
+|---|---|---|
+| 2,100 symbolic links to one folder | 21.9 to 23.7 s | 0.1 to 0.8 s |
+| 2,001 separate targets (refused) | 12.1 to 18.3 s | 0.1 to 0.9 s |
+| Large profile | 104 s, 106 s, and stopped at 120 s | 0.6 s at a load of about 50, 1.6 to 4.6 s at about 100 |
+
+Most of the time after the change is kernel time to read about 45,000 folders. While all test files ran in parallel, the large
+profile took 6.2 to 10.5 s, so a very busy Mac can still reach the 9 second limit. The session then does not start, and
+the user sees the reason.
+
+The owner then allowed one measurement of the real profile with an empty project. It took 3.9 s for 22,970 folders and 406 links.
+Only counts were printed. It was not measured with a large project.
+
+The same slow scan caused a wrong message. The time limit was not checked between the links of one folder, so the daemon stopped
+the helper after 15 seconds and reported "Check srt". A helper that is stopped for this reason now has its own message.
 
 Still open: files that an instruction file imports with `@path`, scripts that a hook calls (a test script of the review
 ran one), programs that git settings name, symbolic links from other places in the account home, and a deleted database,

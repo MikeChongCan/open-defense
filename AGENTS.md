@@ -202,7 +202,12 @@ this rule to make commits work.
   existing paths into a few patterns. Skip a path that a name rule covers. Above 2,000 paths, `Protection` closes
   the crowded folders as a whole, or no agent starts.
 - A protected file can have more hard links. The scan compares file numbers and protects the other names in the
-  project. It does this only if a protected file has a link count above 1.
+  project. It reads the shorter list of files first, and stops if no file there has a second name. Do not skip
+  `node_modules` here: a package manager can link one file into a plugin and into the project.
+- The account profile can have 60,000 folders. `accountData` in `git.mjs` lists the folders that an agent writes and
+  does not load as settings, with the sources. Never add a name without a source. An unknown name stays in the scan.
+- Do not ask the kernel twice for one folder. `Protection` keeps the lists of the project scan. Check the time at each
+  link, not only at each folder. Measure a change with `tests/proof/run scan`.
 - `git.mjs` gives it the folder and common folder of each repository, `core.hooksPath`, each settings file that git can
   include (also if an `includeIf` is not active now), and the agent files. It starts from the project and from the
   repositories that contain it, and it scans the largest of them. It does not scan a repository that is the account home

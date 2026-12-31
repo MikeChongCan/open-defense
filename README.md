@@ -33,6 +33,9 @@ written in [Blood](https://github.com/anomalyco/blood).
   with `@docs/rules.md`, scripts that a hook calls, and programs that git settings name.
 - Symbolic links from other places in your home, for example shell files or another agent settings folder, are not checked.
 - If the database of Open Defense is deleted, the next start creates a new one with the default policy. You get no warning.
+- `OD_STATE` selects the folder of the daemon's database. A daemon with another folder has its own policy. This is not a
+  protection against programs outside the sandbox: a program that runs as you can start its own daemon.
+- The auto memory of Claude Code in `~/.claude/projects` is not checked for symbolic links into the project.
 - Agent settings, hooks, skills, plugins and MCP servers in the private home are read-only. Each project has its
   own private home and its own login, so you sign in once for each project. The real agents are not yet tested
   with this.

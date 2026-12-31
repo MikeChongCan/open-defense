@@ -41,9 +41,9 @@ class Containment(unittest.TestCase):
         self.env["OD_SYNTHETIC_HOST"] = FAKE
         self.db = self.root / "state/state.sqlite3"
 
-    def cli(self, *args, cwd=None, data=b""):
+    def cli(self, *args, cwd=None, data=b"", timeout=15):
         return subprocess.run([CLI, *args], cwd=cwd or self.project, env=self.env,
-                              capture_output=True, input=data, timeout=15)
+                              capture_output=True, input=data, timeout=timeout)
 
     def program(self, script):
         self.agent.write_text("#!/bin/sh\n" + script + "\n")
@@ -158,6 +158,20 @@ class Containment(unittest.TestCase):
             self.assertEqual(result.returncode, 125)
             self.assertIn(b"bundled helper", result.stderr)
             self.assertFalse((self.project / "marker").exists())
+
+    def test_a_helper_that_never_answers_has_a_reason(self):
+        self.program("echo ran > marker")
+        slow = self.root / "slow"
+        (slow / "srt-host").mkdir(parents=True)
+        program = shutil.copy2(DAEMON, slow)
+        (slow / "srt-host/host.ts").write_text("")
+        (slow / "srt-host/node").write_text("#!/bin/sh\nexec /bin/sleep 60\n")
+        (slow / "srt-host/node").chmod(0o700)
+        with daemon(self.root, self.agent, program=program):
+            result = self.cli("run", "claude", timeout=40)
+        self.assertEqual(result.returncode, 125)
+        self.assertIn(b"did not start in time", result.stderr)
+        self.assertFalse((self.project / "marker").exists())
 
     def test_decisions_persist_without_payloads_and_survive_restart(self):
         self.program("exec /usr/bin/curl -q --silent --fail --max-time 4 --data '"

@@ -6,7 +6,8 @@ import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { SandboxManager as srt } from '../../.build/test/srt-host/node_modules/@anthropic-ai/sandbox-runtime/dist/index.js'
-import { prepare, profile } from '../../.build/test/srt-host/sandbox.mjs'
+import { projectRules } from '../../.build/test/srt-host/git.mjs'
+import { prepare, profile, protectedNames, writableState } from '../../.build/test/srt-host/sandbox.mjs'
 
 const guard = realpathSync('.build')
 // A synthetic account home. These tests never open the profile of a real user.
@@ -68,6 +69,31 @@ for (const [name, target] of Object.entries(cases))
 test('a project that the account profile loads as a whole does not start', async t => {
   await assert.rejects(attempt(t, '.claude/skills/whole', '.', true), { outcome: 'protected-path' })
   process.chdir(guard)
+})
+
+test('only known data of an agent is skipped in the account profile', async t => {
+  const root = mkdtempSync('/private/tmp/od-account-')
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const [project, account] = ['project', 'account'].map(name => join(root, name))
+  const read = ['.claude/unknown/deep', '.claude/plugins/cache/p/node_modules/m', '.claude/skills/s/node_modules',
+    '.claude/dev-mods/s', '.codex/.tmp/plugins/p', '.codex/worktree', '.codex/plugins/cache/worktrees', '.agents/skills/s']
+  const skipped = ['.claude/projects/p', '.claude/backups', '.claude/plugins/.trash/p', '.codex/worktrees/a/repo/.codex',
+    '.codex/sessions/2026']
+  for (const [index, folder] of [...read, ...skipped].entries()) {
+    mkdirSync(join(account, folder), { recursive: true })
+    for (const kind of ['soft', 'hard']) {
+      mkdirSync(join(project, kind + index), { recursive: true })
+      writeFileSync(join(project, kind + index, 'file'), '')
+    }
+    symlinkSync(join(project, 'soft' + index), join(account, folder, 'link'))
+    linkSync(join(project, 'hard' + index, 'file'), join(account, folder, 'file'))
+  }
+  // Both orders: more files in the profile, and more files in the project.
+  for (const place of [join(account, '.claude/skills'), project]) {
+    for (let i = 0; i < 100; i++) writeFileSync(join(place, 'plain' + i), '')
+    const { places } = await projectRules(project, account, protectedNames, writableState)
+    assert.deepEqual(places.sort(), read.flatMap((_, i) => [join(project, 'soft' + i), join(project, 'hard' + i, 'file')]).sort())
+  }
 })
 
 test('the Keychain folder of the real account stays denied with another account home', { timeout: 30000 }, async t => {

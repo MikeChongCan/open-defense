@@ -1,12 +1,12 @@
 import { readdirSync, readlinkSync, realpathSync } from 'node:fs'
 import { lstat, readdir } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { inside, namedRule, present, Refused, spellings, workspace } from './names.mjs'
+import { basename, dirname, join } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
+import { inside, namedRule, pool, present, Refused, spellings, workspace } from './names.mjs'
 
 // Git never runs a file from these folders of a repository. They can be large.
 const gitData = new Set(['objects', 'refs', 'logs', 'lfs'])
 const maxHops = 40
-const parallel = 32
 // The profile has a size limit, and a large one starts slowly.
 const maxPlaces = 2000
 const maxMissing = 100
@@ -27,9 +27,11 @@ export class Protection {
     this.places = new Set()
     this.missing = new Set()
     this.done = new Set()
-    this.names = new Map()
     this.skipped = new Set()
-    this.shared = new Map()
+    this.folders = new Map()
+    this.lists = new Map()
+    this.waiting = []
+    this.loaded = []
   }
 
   checkTime() {
@@ -67,19 +69,27 @@ export class Protection {
     return { places: [...places], missing: [...this.missing], pins: [...new Set([...places].flatMap(parents))] }
   }
 
-  // Seatbelt compares the name on disk. Git settings can use other letter case.
-  onDisk(path) {
-    let name = this.names.get(path)
-    if (!name) this.names.set(path, name = realpathSync.native(path))
-    return name
+  /** An entry with exactly this name, if the folder was already read. */
+  entry(folder, name) {
+    let list = this.lists.get(folder)
+    if (Array.isArray(list)) this.lists.set(folder, list = new Map(list.map(entry => [entry.name, entry])))
+    return list?.get(name)
   }
 
-  /** Walk one path as the kernel does. Return the final target, if it exists. */
-  target(path) {
-    let folder = '/'
+  isOwn(path) {
+    return inside(this.project, path)
+  }
+
+  /**
+   * Walk one path as the kernel does. Return the final target, if it exists.
+   * `start` is a folder with its name on disk, and `name` is an entry from its
+   * list. Folders and lists are kept, because thousands of links share them.
+   */
+  target(path, start, name) {
+    let folder = start ?? '/'
     let hops = 0
-    let entered = false
-    const parts = path.split('/').reverse()
+    let entered = start !== undefined && this.isOwn(start)
+    const parts = start === undefined ? path.split('/').reverse() : [name]
     while (parts.length) {
       const part = parts.pop()
       if (part === '' || part === '.') continue
@@ -88,8 +98,14 @@ export class Protection {
         continue
       }
       const next = join(folder, part)
-      const stat = present(next)
-      const own = inside(this.project, next)
+      const known = this.folders.get(next)
+      if (known) {
+        entered ||= known.own
+        folder = known.name
+        continue
+      }
+      const stat = this.entry(folder, part) ?? present(next)
+      const own = this.isOwn(next)
       entered ||= own
       if (!stat) {
         if (own && /[*?[\]]/.test(folder)) throw new Refused('protected-path')
@@ -103,82 +119,111 @@ export class Protection {
           if (!entered) return
           throw new Refused('protected-path')
         }
-        if (own) this.keep(join(folder, this.linkName(folder, part, stat.ino)))
+        if (own) this.keep(join(folder, this.linkName(folder, part)))
         const to = readlinkSync(next)
         if (to.startsWith('/')) folder = '/'
         parts.push(...to.split('/').reverse())
         continue
       }
-      folder = this.onDisk(next)
-      if (!stat.isDirectory() && parts.some(rest => rest !== '' && rest !== '.')) break
+      // Seatbelt compares the name on disk. Git settings can use other letter case.
+      folder = this.entry(folder, part) ? next : realpathSync.native(next)
+      if (stat.isDirectory()) this.folders.set(next, { name: folder, own })
+      else if (parts.some(rest => rest !== '' && rest !== '.')) break
     }
     return folder
   }
 
   // realpath would follow the link, so find its name on disk in the folder.
-  linkName(folder, part, inode) {
-    const names = readdirSync(folder)
-    const name = names.includes(part) ? part : names.find(entry => present(join(folder, entry))?.ino === inode)
-    if (!name) throw new Refused('protected-path')
-    return name
+  linkName(folder, part) {
+    if (!this.lists.has(folder)) this.lists.set(folder, readdirSync(folder, { withFileTypes: true }))
+    if (this.entry(folder, part)) return part
+    const { ino } = present(join(folder, part))
+    for (const name of this.lists.get(folder).keys()) if (present(join(folder, name))?.ino === ino) return name
+    throw new Refused('protected-path')
   }
 
   /**
    * `named`: a rule by name already denies the path itself and its contents.
    * `flat`: only direct entries of the folder are loaded, as for git hooks.
+   * Call `drain` after the last path. It reads the folders found here.
    */
-  async protect(path, { named = false, flat = false } = {}) {
-    const target = this.target(path)
+  protect(path, { named = false, flat = false, start, name } = {}) {
+    const target = this.target(path, start, name)
     if (!target) return
-    const stat = present(target)
     // A rule for the project or a parent of it would close the whole project.
     const above = inside(target, this.project)
     if (above && !(flat && target !== this.project)) throw new Refused('protected-path')
-    if (!above && inside(this.project, target) && !(named && target === path)) this.keep(target)
-    if (stat?.isDirectory()) await this.contents(target, above)
-    else if (stat) this.file(target, stat)
+    if (!above && this.isOwn(target) && !(named && target === path)) this.keep(target)
+    if (this.folders.has(target) || present(target)?.isDirectory()) this.add(target, above)
+    else this.loaded.push({ folder: dirname(target), names: [basename(target)] })
   }
 
-  // Another name of the same file can be in an open folder.
-  file(path, stat) {
-    if (stat.isFile() && stat.nlink > 1) this.shared.set(stat.dev + ':' + stat.ino, path)
+  add(folder, flat) {
+    const key = flat ? folder + '/' : folder
+    if (this.done.has(key) || this.skipped.has(folder)) return
+    this.done.add(key)
+    this.waiting.push({ folder, flat })
   }
 
-  async contents(start, flat) {
-    const folders = [start]
-    while (folders.length) {
+  /** Read each waiting folder, and follow the links in it. */
+  drain() {
+    return pool(() => this.waiting.pop(), async ({ folder, flat }) => {
       this.checkTime()
-      const batch = folders.splice(0, parallel).filter(folder => !this.done.has(folder) && !this.skipped.has(folder))
-      if (!flat) for (const folder of batch) this.done.add(folder)
-      const lists = await Promise.all(batch.map(folder => readdir(folder, { withFileTypes: true })))
-      for (const [index, folder] of batch.entries()) {
-        const repository = lists[index].some(entry => entry.name === 'HEAD')
-        const files = []
-        for (const entry of lists[index]) {
-          const path = join(folder, entry.name)
-          if (workspace(path)) continue
-          if (entry.isSymbolicLink()) await this.protect(path, { named: true })
-          else if (entry.isFile()) files.push(path)
-          else if (entry.isDirectory() && !flat && !(repository && gitData.has(entry.name))) folders.push(path)
-        }
-        for (const path of files) this.file(path, await lstat(path))
+      let entries = this.lists.get(folder)
+      try { entries ??= await readdir(folder, { withFileTypes: true }) } catch (error) {
+        // Other agents of the user can remove a folder of their profile at any time.
+        if (error.code === 'ENOENT' && !this.isOwn(folder)) return
+        throw error
       }
-    }
+      if (!Array.isArray(entries)) entries = [...entries.values()]
+      else if (entries.some(entry => entry.isSymbolicLink())) this.lists.set(folder, entries)
+      const repository = entries.some(entry => entry.name === 'HEAD')
+      const names = []
+      let links = 0
+      for (const entry of entries) {
+        const path = join(folder, entry.name)
+        if (this.skipped.has(path) || workspace(path)) continue
+        if (entry.isSymbolicLink()) {
+          // The daemon expects an answer in time. Do not block this process.
+          if (++links % 64 === 0) await setImmediate()
+          this.checkTime()
+          this.protect(path, { named: true, start: folder, name: entry.name })
+        } else if (entry.isFile()) names.push(entry.name)
+        else if (entry.isDirectory() && !flat && !(repository && gitData.has(entry.name))) this.add(path)
+      }
+      if (names.length) this.loaded.push({ folder, names })
+    })
   }
 
-  /** Protect the other names in the project of each protected file. */
-  async hardLinks(lists) {
-    if (!this.shared.size) return
-    const next = lists.values()
-    await Promise.all(Array.from({ length: parallel }, async () => {
-      for (const { folder, names } of next) {
-        this.checkTime()
-        for (const name of names) {
-          const path = join(folder, name)
-          const stat = await lstat(path)
-          if (stat.nlink > 1 && this.shared.has(stat.dev + ':' + stat.ino)) this.keep(path)
-        }
+  /**
+   * Another name of a protected file can be in an open folder of the project.
+   * Protect each one. Both lists can be large, and most often one of them has no
+   * file with a second name. Read the shorter list first.
+   */
+  async hardLinks(files) {
+    const count = lists => lists.reduce((sum, { names }) => sum + names.length, 0)
+    const own = count(files) < count(this.loaded)
+    const [first, second] = own ? [files, this.loaded] : [this.loaded, files]
+    const shared = new Map()
+    await this.manyNames(first, (id, path) => shared.set(id, [...shared.get(id) ?? [], path]))
+    if (shared.size) await this.manyNames(second, (id, path) => {
+      for (const other of shared.get(id) ?? []) this.keep(own ? other : path)
+    })
+  }
+
+  /** Report each file that has more than one name. */
+  async manyNames(lists, found) {
+    const paths = (function* () {
+      for (const { folder, names } of lists) for (const name of names) yield join(folder, name)
+    })()
+    await pool(() => paths.next().value, async path => {
+      this.checkTime()
+      let stat
+      try { stat = await lstat(path) } catch (error) {
+        if (error.code === 'ENOENT' && !this.isOwn(path)) return
+        throw error
       }
-    }))
+      if (stat.isFile() && stat.nlink > 1) found(stat.dev + ':' + stat.ino, path)
+    })
   }
 }

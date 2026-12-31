@@ -17,12 +17,12 @@ const system = [
 ]
 // A deny inside a project cannot protect an ancestor selected as the project.
 const privateFolders = new Set(['.claude', '.agents', '.codex', '.git', '.ssh', 'keychains', '.open-defense'])
-const protectedNames = ['.claude', '.agents', '.codex', '.husky',
+export const protectedNames = ['.claude', '.agents', '.codex', '.husky',
   '.claude-plugin', '.codex-plugin', '.cursor-plugin', '.worktreeinclude', '.mcp.json', '.claude.json',
   'AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md']
 // The agent can change only this state in its private home. Settings, hooks,
 // skills, plugins, MCP servers and instructions are not on the list.
-const writableState = {
+export const writableState = {
   '.': ['tmp', '.cache'],
   '.claude': ['projects', 'tasks', 'todos', 'plans', 'file-history', 'session-env', 'sessions',
     'shell-snapshots', 'paste-cache', 'image-cache', 'uploads', 'debug', 'cache',

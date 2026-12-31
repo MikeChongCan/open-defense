@@ -7,5 +7,5 @@ umask 077
 root=$(mktemp -d /private/tmp/od-proof.XXXXXXXX)
 trap 'rm -rf -- "$root"' EXIT
 mkdir -p "$root"/{project,home/tmp,home/.claude,home/.codex,proxy}
-env -i PATH=/usr/bin:/bin HOME="$root" TMPDIR="$root/proxy" \
+env -i PATH=/usr/bin:/bin HOME="$root" TMPDIR="$root/proxy" UV_THREADPOOL_SIZE=16 \
   "$PWD/.build/test/srt-host/node" "$PWD/tests/proof/$1.mjs" "${@:2}"

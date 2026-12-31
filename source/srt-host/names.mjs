@@ -13,6 +13,24 @@ export class Refused extends Error {
   constructor(outcome) { super(outcome); this.outcome = outcome }
 }
 
+/**
+ * Do the work for each item from `take`, at most 32 at a time. The work can add
+ * items. Most of the time is spent in the kernel, so a slow item stops no other.
+ */
+export function pool(take, work) {
+  return new Promise((resolve, reject) => {
+    let active = 0
+    function next() {
+      for (let item; active < 32 && (item = take()) !== undefined;) {
+        active++
+        work(item).then(() => { active--; next() }).catch(reject)
+      }
+      if (!active) resolve()
+    }
+    next()
+  })
+}
+
 // APFS opens one file under every one of these spellings. Seatbelt compares
 // the exact bytes, so a rule must name each spelling that could be created.
 const folds = new Map(Object.entries({

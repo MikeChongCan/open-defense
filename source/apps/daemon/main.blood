@@ -61,7 +61,10 @@ priv fn serve(listener: i32, mut poll: std.sys.Poller) -> bool
             }
         }
         for id in expired {
-            if clients.remove(id) is .Some(c) { finish(c, mut pending, mut poll) }
+            if clients.remove(id) is .Some(c) {
+                expire(mut c)
+                finish(c, mut pending, mut poll)
+            }
         }
         if now >= pending.until { pending = Pending {} }
     }

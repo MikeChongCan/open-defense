@@ -4,11 +4,10 @@ import { readdir } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import { Protection } from './links.mjs'
-import { inside, present, Refused } from './names.mjs'
+import { inside, pool, present, Refused } from './names.mjs'
 
 const run = promisify(execFile)
 const scanLimit = 9000
-const parallel = 32
 
 /** Read the start of a file without waiting on a pipe. */
 function head(path) {
@@ -61,23 +60,12 @@ async function scan(root, protection, names, skip) {
     else if (name === 'head' && isHead(path, entry)) repos.push(repository(folder))
     else if (entry.isDirectory() && path !== skip) folders.push(path)
   }
-  await new Promise((resolve, reject) => {
-    let reading = 0
-    function next() {
-      while (reading < parallel && folders.length) {
-        const folder = folders.pop()
-        reading++
-        readdir(folder, { withFileTypes: true }).then(entries => {
-          reading--
-          protection.checkTime()
-          for (const entry of entries) check(folder, entry)
-          if (!skip) files.push({ folder, names: entries.filter(entry => entry.isFile()).map(entry => entry.name) })
-          next()
-        }).catch(reject)
-      }
-      if (!reading) resolve()
-    }
-    next()
+  await pool(() => folders.pop(), async folder => {
+    const entries = await readdir(folder, { withFileTypes: true })
+    protection.checkTime()
+    protection.lists.set(folder, entries)
+    for (const entry of entries) check(folder, entry)
+    if (!skip) files.push({ folder, names: entries.filter(entry => entry.isFile()).map(entry => entry.name) })
   })
   return { repos, agent, files }
 }
@@ -169,7 +157,7 @@ class Settings {
 
 async function protectRepository({ folder, common, worktree }, settings, shared, protection, project) {
   for (const path of new Set([folder, common]))
-    await protection.protect(path, { named: path.endsWith('/.git') })
+    protection.protect(path, { named: path.endsWith('/.git') })
   const files = [common + '/config', folder + '/config.worktree'].filter(path => present(real(path)))
   const seen = new Set()
   const values = [...shared]
@@ -182,17 +170,26 @@ async function protectRepository({ folder, common, worktree }, settings, shared,
   const bases = [worktree ?? folder]
   for (const { key, value } of values) if (key === 'core.worktree') bases.push(from(folder, value))
   for (const { key, value } of values)
-    if (key === 'core.hookspath') for (const base of bases) await protection.protect(from(base, value), { flat: true })
+    if (key === 'core.hookspath') for (const base of bases) protection.protect(from(base, value), { flat: true })
+}
+
+// Data that the agents write in an account profile and do not load as settings.
+// Sources: code.claude.com/docs/en/claude-directory ("Application data"), and
+// codex-rs in github.com/openai/codex. An unknown name stays in the scan.
+const accountData = {
+  '.claude': ['backups', 'logs', 'statsig', 'jobs', 'daemon', 'child-logs', 'usage-data', 'feedback',
+    'feedback-bundles', 'skills/.trash', 'plugins/.trash'],
+  '.codex': ['worktrees'],
 }
 
 /**
  * The agents of the user load their account profile outside the sandbox. Follow the
  * links in it, but never open a file. Session state is not loaded as settings.
  */
-async function protectAccount(account, state, protection) {
-  for (const [folder, names] of Object.entries(state))
+function protectAccount(account, state, protection) {
+  for (const lists of [state, accountData]) for (const [folder, names] of Object.entries(lists))
     for (const name of names) protection.skipped.add(join(real(join(account, folder)), name))
-  for (const folder of ['.claude', '.codex', '.agents']) await protection.protect(join(account, folder))
+  for (const folder of ['.claude', '.codex', '.agents']) protection.protect(join(account, folder))
 }
 
 /**
@@ -207,8 +204,8 @@ export async function projectRules(project, account, protectedNames, state, limi
     const found = await scan(project, protection, names)
     const outer = above(project, account, names)
     const around = outer.root ? await scan(outer.root, protection, names, project) : { repos: [], agent: [] }
-    for (const path of [...found.agent, ...outer.agent, ...around.agent]) await protection.protect(path, { named: true })
-    await protectAccount(account, state, protection)
+    for (const path of [...found.agent, ...outer.agent, ...around.agent]) protection.protect(path, { named: true })
+    protectAccount(account, state, protection)
     const repos = [...outer.repos, ...found.repos, ...around.repos].filter(Boolean)
     if (repos.length) {
       const settings = new Settings(await findGit(), account, protection)
@@ -221,6 +218,7 @@ export async function projectRules(project, account, protectedNames, state, limi
         }
       }))
     }
+    await protection.drain()
     await protection.hardLinks(found.files)
     return protection.finish()
   } catch (error) {
