@@ -157,15 +157,23 @@ class Containment(unittest.TestCase):
             self.assertNotIn(FAKE.encode(), file.read_bytes())
 
     def test_abrupt_helper_loss(self):
-        self.loss("helper")
+        self.end_session("helper")
 
     def test_abrupt_daemon_loss(self):
-        self.loss("daemon")
+        self.end_session("daemon")
+        with daemon(self.root, self.agent):
+            self.assertEqual(command(self.root, "status")["status"], "online")
+        with sqlite3.connect(self.db) as db:
+            rows = db.execute("SELECT agent,ended_at IS NOT NULL,exit_code FROM session").fetchall()
+            self.assertEqual(rows, [(1, 1, None)])
 
     def test_client_disconnect(self):
-        self.loss("client")
+        self.end_session("client")
 
-    def loss(self, target):
+    def test_successful_agent_exit_stops_child(self):
+        self.end_session("complete")
+
+    def end_session(self, target):
         self.compile()
         (self.project / "wait.txt").touch()
         with daemon(self.root, self.agent) as server, subprocess.Popen(
@@ -185,10 +193,13 @@ class Containment(unittest.TestCase):
                 self.assertNotEqual(leader, os.getpgrp())
                 self.assertTrue(all(os.getpgid(p) == leader for p in [leader, agent, child]))
                 group = leader
-                os.kill({"client": client.pid, "daemon": server.pid, "helper": group}[target],
-                        signal.SIGKILL)
+                if target == "complete":
+                    (self.project / "finish.txt").touch()
+                else:
+                    os.kill({"client": client.pid, "daemon": server.pid, "helper": group}[target],
+                            signal.SIGKILL)
                 client.communicate(timeout=6)
-                self.assertNotEqual(client.returncode, 0)
+                self.assertEqual(client.returncode == 0, target == "complete", client.returncode)
                 for _ in range(100):
                     # Darwin can report EPERM while all group members are zombies.
                     # Require ESRCH for the group and each recorded process.

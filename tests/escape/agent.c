@@ -74,8 +74,11 @@ int main(void) {
         REQUIRE(out);
         fprintf(out, "%d %d %d\n", getpgrp(), getpid(), child);
         fclose(out);
-        sleep(45);
-        return 0;
+        for (unsigned i = 0; i < 450; ++i) {
+            if (access("finish.txt", F_OK) == 0) return 0;
+            usleep(100000);
+        }
+        return 8;
     }
     FILE *project = fopen("work.txt", "wx");
     REQUIRE(project);
