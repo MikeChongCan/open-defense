@@ -17,6 +17,8 @@ example name. For the measured limits, see [the proof results](../proof/RESULTS.
 |---|---|
 | Files and terminal | `agent.c` writes to the project and private profile, checks a private PTY and enumerates `/dev/fd`. It expects permission errors for synthetic keys, the other profile, the guard, the daemon socket and protected project files. |
 | Network | A direct connection to a listening loopback port fails. A request for an unapproved destination produces a denied connection fact. Local HTTPS and masked credentials have separate positive controls. DNS coverage remains unknown. |
+| Environment | Fake values in the daemon environment must be absent from both agents, SQLite and the daemon logs. The approved mask proof uses its own generated values and local service. |
+| Concurrent sessions | Disconnect the Claude stand-in while the Codex stand-in is reading the private terminal. The other task must still complete and have its own exit record. |
 | Exit | `test_contain.py` checks the helper, agent and child PIDs and their group after normal exit and abrupt loss of each of the client, helper and daemon. Descendants outside this process group remain unverified. |
 | Recovery | After a daemon crash, the prior interrupted session has an end time and an unknown exit code. Committed decisions survive restart. A marker in a request, command or error is absent from the database and logs. |
 | Approval | A same-user client can propose. A client-supplied role gives no authority. Blood tests cover a changed, repeated, expired or superseded confirmation. Signed acceptance needs a QA Mac. |

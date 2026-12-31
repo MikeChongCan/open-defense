@@ -39,7 +39,12 @@ def command(root, op, agent="", mode="", project="", ticket="", **extra):
 
 @contextmanager
 def daemon(root, executable=None, program=DAEMON):
-    with Popen([program], env=environment(root, executable), cwd=root,
+    env = environment(root, executable)
+    # The daemon and CLI have separate environments. Plant a value on the
+    # actual spawn path too, so a leaked daemon variable cannot go unnoticed.
+    for name in ("OD_SYNTHETIC_HOST", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_API_KEY", "OPENAI_API_KEY"):
+        env[name] = "OD-SYNTHETIC-DAEMON-MARKER"
+    with Popen([program], env=env, cwd=root,
                stdin=DEVNULL, stdout=PIPE, stderr=PIPE) as process:
         try:
             for _ in range(200):

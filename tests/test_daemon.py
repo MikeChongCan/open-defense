@@ -76,8 +76,10 @@ class Daemon(unittest.TestCase):
             server.terminate()
             logs = b"".join(server.communicate(timeout=4))
         self.assertNotIn(fake.encode(), logs)
+        self.assertNotIn(b"OD-SYNTHETIC-DAEMON-MARKER", logs)
         for path in self.state.glob("state.sqlite3*"):
             self.assertNotIn(fake.encode(), path.read_bytes())
+            self.assertNotIn(b"OD-SYNTHETIC-DAEMON-MARKER", path.read_bytes())
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
 

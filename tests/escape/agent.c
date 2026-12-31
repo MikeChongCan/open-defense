@@ -52,6 +52,8 @@ int main(void) {
     REQUIRE(closed_descriptors());
     REQUIRE(isatty(0) && isatty(1) && isatty(2));
     REQUIRE(getenv("OD_SYNTHETIC_HOST") == NULL && getenv("OD_STATE") == NULL);
+    REQUIRE(getenv("CLAUDE_CODE_OAUTH_TOKEN") == NULL);
+    REQUIRE(getenv("CODEX_API_KEY") == NULL && getenv("OPENAI_API_KEY") == NULL);
     REQUIRE(getenv("HOME") && getenv("HTTPS_PROXY") && getenv("NODE_EXTRA_CA_CERTS"));
     REQUIRE(getenv("CFFIXED_USER_HOME") && !strcmp(getenv("HOME"), getenv("CFFIXED_USER_HOME")));
     char cwd[PATH_MAX], expected[PATH_MAX];

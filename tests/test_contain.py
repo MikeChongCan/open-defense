@@ -187,6 +187,46 @@ class Containment(unittest.TestCase):
     def test_successful_agent_exit_stops_child(self):
         self.end_session("complete")
 
+    def test_one_disconnected_session_does_not_stop_the_other(self):
+        self.program('printf "%s" "${HOME##*/}" > ready\n'
+                     'IFS= read -r input || exit 4\n'
+                     'printf "%s" "$input" > result')
+        other = self.root / "other-project"
+        other.mkdir()
+
+        def start(agent, folder):
+            return subprocess.Popen([CLI, "run", agent], cwd=folder, env=self.env,
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+        with daemon(self.root, self.agent), start("claude", self.project) as first, start("codex", other) as second:
+            try:
+                for folder, name in [(self.project, "claude"), (other, "codex")]:
+                    ready = folder / "ready"
+                    for _ in range(200):
+                        if ready.is_file() and ready.read_text() == name:
+                            break
+                        time.sleep(0.025)
+                    else:
+                        self.fail(f"{name} did not enter its private home")
+                first.kill()
+                first.communicate(timeout=5)
+                self.assertEqual(command(self.root, "status")["status"], "online")
+                second.communicate(input=b"still running\n", timeout=5)
+                self.assertEqual(second.returncode, 0)
+                self.assertEqual((other / "result").read_text(), "still running")
+                self.assertFalse((self.project / "result").exists())
+            finally:
+                for proc in (first, second):
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.communicate(timeout=5)
+        with sqlite3.connect(self.db) as db:
+            sessions = db.execute("SELECT agent,exit_code FROM session ORDER BY agent").fetchall()
+            self.assertEqual([row[0] for row in sessions], [1, 2])
+            # The helper may report the hangup before the daemon sees client EOF.
+            self.assertGreater(sessions[0][1], 0)
+            self.assertEqual(sessions[1][1], 0)
+
     def end_session(self, target):
         self.compile()
         (self.project / "wait.txt").touch()
