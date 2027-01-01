@@ -3,7 +3,7 @@
 Open Defense protects a developer's code and secrets from their own coding agents. Read
 [VISION.md](VISION.md) for the product, its limits and the scope of the first release.
 
-**Experimental build.** See [ROADMAP.md](ROADMAP.md). The desktop proof uses synthetic events.
+**Experimental build.** See [ROADMAP.md](ROADMAP.md). Only the explicit VoiceOver proof uses synthetic events in the app.
 Do not use this build to protect real data.
 
 ## How we work
@@ -25,6 +25,8 @@ scripts/check-file-size
 scripts/build                  # fetch, check, lint, test and build the three binaries and helper
 scripts/build-test             # copy the release to .build/test for the tests; test-core runs it
 scripts/test-core              # synthetic sessions and local proxy proofs
+scripts/bundle                 # ad-hoc Open Defense.app, no installation
+scripts/release --dry-run      # check the archive without an identity or Apple services
 .build/open-defense --help
 ```
 
@@ -94,6 +96,11 @@ Rules for Blood:
 - Record the library, version, license and reason in this section when you add it. The daemon links macOS system SQLite through `od_store` (3.54.0 on the proof Mac,
   public domain). Apple supplies the system version. It is used for durable transactions,
   fixed policy and event metadata, and crash recovery. No SQLite archive is bundled.
+- [Sparkle 2.11.2](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.2)
+  (MIT, bundled license and third-party notices) supplies signed update checks and installation
+  through `od_updates`. `scripts/bundle` verifies `Sparkle-2.11.2.tar.xz` against SHA-256
+  `5bf1bedbee125ed4de7fa2499969976ba5bd8e2a5bd0c2e3a6ad8757178ac528` before extraction.
+  Keep automatic downloads off. Wait for the [session lock](DESKTOP.md#updates) before installation.
 
 Decided against:
 
@@ -135,6 +142,7 @@ source/apps/daemon/        od_daemon: policy, sessions, single writer
 source/packages/ipc/       od_ipc: Unix socket client
 source/packages/store/     od_store: system SQLite
 source/packages/protocol/  od_protocol: shared types, no host access
+source/packages/updates/   od_updates: session lock and macOS Sparkle adapter
 source/srt-host/           Node helper, exact versions and a lockfile
 tests/escape/              synthetic contained programs
 tests/proof/               design tests and results

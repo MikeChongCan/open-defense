@@ -1,22 +1,91 @@
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
+#include <mach-o/dyld.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <sys/socket.h>
 #include <termios.h>
 #include <unistd.h>
 
+static pid_t spawn(const char *path, char *const argv[], char *const env[]) {
+    pid_t child = -1;
+    posix_spawnattr_t attr;
+    if (posix_spawnattr_init(&attr)) return -1;
+    posix_spawn_file_actions_t actions;
+    if (!posix_spawn_file_actions_init(&actions)) {
+        int err = posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+        for (int i = 0; !err && i < 3; ++i) {
+            int flags = fcntl(i, F_GETFD);
+            if (flags < 0 || (flags & FD_CLOEXEC))
+                err = posix_spawn_file_actions_addopen(&actions, i, "/dev/null", O_RDWR, 0);
+            else
+                err = posix_spawn_file_actions_addinherit_np(&actions, i);
+        }
+        if (!err && posix_spawn(&child, path, &actions, &attr, argv, env)) child = -1;
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    posix_spawnattr_destroy(&attr);
+    return child;
+}
+
+static void ignore_signal(int signal) { (void)signal; }
+
+static int spawn_and_wait(const char *path, char *const argv[], char *const env[], bool supervisor) {
+    // Caught signals reset on exec. The agent stays in the foreground process
+    // group and receives its terminal signals with the normal dispositions.
+    const int signals[] = {SIGINT, SIGQUIT, SIGCHLD, SIGHUP, SIGTERM};
+    struct sigaction old[5], action = {.sa_handler = ignore_signal};
+    sigemptyset(&action.sa_mask);
+    int installed = 0, count = supervisor ? 5 : 3;
+    while (installed < count && !sigaction(signals[installed], &action, &old[installed])) installed++;
+    pid_t child = installed == count ? spawn(path, argv, env) : -1;
+    int status = 0;
+    pid_t done = -1;
+    if (child > 0) {
+        do { done = waitpid(child, &status, 0); } while (done < 0 && errno == EINTR);
+    }
+    while (installed > 0) {
+        installed--;
+        sigaction(signals[installed], &old[installed], NULL);
+    }
+    if (done <= 0) return -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+int32_t od_plain_supervise(int32_t agent) {
+    char path[PATH_MAX];
+    uint32_t size = sizeof(path);
+    if ((agent != 1 && agent != 2) || _NSGetExecutablePath(path, &size)) return -1;
+    const char *keys[] = {"HOME", "OD_STATE", agent == 1 ? "OD_CLAUDE" : "OD_CODEX"};
+    char values[3][PATH_MAX + 10];
+    char *env[5] = {"PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"};
+    size_t count = 1;
+    for (size_t i = 0; i < 3; ++i) {
+        const char *value = getenv(keys[i]);
+        if (!value) continue;
+        int len = snprintf(values[i], sizeof(values[i]), "%s=%s", keys[i], value);
+        if (len < 0 || (size_t)len >= sizeof(values[i])) return -1;
+        env[count++] = values[i];
+    }
+    // The started copy owns the lease and observes the actual agent exit.
+    char *argv[] = {"open-defense-session", "--uncontained-session", agent == 1 ? "claude" : "codex", NULL};
+    return spawn_and_wait(path, argv, env, false);
+}
+
 // Only the explicit --uncontained command reaches this function. Use the
 // selected program directly. Do not run a shell or forward arbitrary variables.
-void od_plain(const uint8_t *binary, size_t len, const uint8_t *home, size_t n) {
+int32_t od_plain(const uint8_t *binary, size_t len, const uint8_t *home, size_t n) {
     if (!len || len >= PATH_MAX || binary[0] != '/' || !n || n >= PATH_MAX || home[0] != '/' ||
-        memchr(binary, 0, len) || memchr(home, 0, n)) return;
+        memchr(binary, 0, len) || memchr(home, 0, n)) return -1;
     char path[PATH_MAX], env_home[PATH_MAX + 5] = "HOME=";
     memcpy(path, binary, len);
     path[len] = 0;
@@ -25,17 +94,7 @@ void od_plain(const uint8_t *binary, size_t len, const uint8_t *home, size_t n) 
     char *argv[] = {path, NULL};
     char *env[] = {env_home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
                    "LANG=en_US.UTF-8", "TERM=xterm-256color", "SHELL=/bin/sh", NULL};
-    posix_spawnattr_t attr;
-    if (posix_spawnattr_init(&attr)) return;
-    posix_spawn_file_actions_t actions;
-    if (!posix_spawn_file_actions_init(&actions)) {
-        int err = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETEXEC | POSIX_SPAWN_CLOEXEC_DEFAULT);
-        for (int i = 0; !err && i < 3; ++i)
-            err = posix_spawn_file_actions_addinherit_np(&actions, i);
-        if (!err) posix_spawn(NULL, path, &actions, &attr, argv, env);
-        posix_spawn_file_actions_destroy(&actions);
-    }
-    posix_spawnattr_destroy(&attr);
+    return spawn_and_wait(path, argv, env, true);
 }
 
 static int receive_master(int fd) {

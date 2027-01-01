@@ -8,6 +8,7 @@ written in [Blood](https://github.com/anomalyco/blood).
 - [VISION.md](VISION.md): what it does, and its limits
 - [ROADMAP.md](ROADMAP.md): what is done and what is next
 - [AGENTS.md](AGENTS.md): design, security rules and build commands
+- [Desktop](DESKTOP.md) covers the app, daemon controls, keyboard shortcuts and update feed.
 
 ## Limits of this build
 

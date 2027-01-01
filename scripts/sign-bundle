@@ -1,0 +1,30 @@
+#!/bin/bash
+# Sign nested code explicitly. Only Node needs a runtime exception for V8.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+app=${1:?app path}
+identity=${2:?signing identity}
+timestamp=--timestamp
+if [[ $identity == - ]]; then timestamp=--timestamp=none; fi
+sign_code() {
+  local target=$1
+  shift
+  /usr/bin/codesign --force --sign "$identity" --options runtime "$timestamp" "$@" "$target"
+  /usr/bin/codesign --verify --strict "$target"
+}
+frameworks="$app/Contents/Frameworks"
+framework="$frameworks/Sparkle.framework"
+version="$framework/Versions/B"
+bin="$app/Contents/MacOS"
+sign_code "$version/XPCServices/Downloader.xpc"
+sign_code "$version/XPCServices/Installer.xpc"
+sign_code "$version/Autoupdate" --identifier org.sparkle-project.Sparkle.Autoupdate
+sign_code "$version/Updater.app"
+sign_code "$framework"
+sign_code "$frameworks/OpenDefenseUpdates.dylib" --identifier org.open-defense.updates
+sign_code "$bin/node" --identifier org.open-defense.node --entitlements packaging/node.entitlements
+sign_code "$bin/open-defense-update-guard" --identifier org.open-defense.update-guard
+sign_code "$bin/open-defense-daemon" --identifier org.open-defense.daemon
+sign_code "$bin/open-defense" --identifier org.open-defense.cli
+sign_code "$app"
+/usr/bin/codesign --verify --strict -R='identifier "org.open-defense.desktop"' "$app"

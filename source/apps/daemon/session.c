@@ -98,13 +98,21 @@ int32_t od_spawn(const uint8_t *root, size_t root_n, const uint8_t *cwd, size_t 
         _NSGetExecutablePath(path, &size) || !realpath(path, real)) return -1;
     if (!absolute(cwd, cwd_n, project)) return -4;
     if (!absolute(bin, bin_n, executable) || access(executable, X_OK)) return -2;
-    char *guard = dirname(real);
-    if (!guard || strlen(guard) > PATH_MAX - 32 || strlen(state) > PATH_MAX - 32) return -1;
+    char guard[PATH_MAX];
+    if (!dirname_r(real, guard) || strlen(guard) > PATH_MAX - 48 || strlen(state) > PATH_MAX - 32) return -1;
     char node[PATH_MAX], helper[PATH_MAX], home[PATH_MAX], tmp[PATH_MAX], proxy[PATH_MAX], config[PATH_MAX];
     char terminal[128];
     char *name = agent == 1 ? "claude" : "codex";
-    snprintf(node, sizeof(node), "%s/srt-host/node", guard);
-    snprintf(helper, sizeof(helper), "%s/srt-host/host.ts", guard);
+    const char suffix[] = "/Contents/MacOS";
+    size_t n = strlen(guard);
+    if (n >= sizeof(suffix) && strcmp(guard + n - sizeof(suffix) + 1, suffix) == 0) {
+        guard[n - sizeof(suffix) + 1] = 0; // Protect the entire app, including its frameworks.
+        snprintf(node, sizeof(node), "%s/Contents/MacOS/node", guard);
+        snprintf(helper, sizeof(helper), "%s/Contents/Resources/srt-host/host.ts", guard);
+    } else {
+        snprintf(node, sizeof(node), "%s/srt-host/node", guard);
+        snprintf(helper, sizeof(helper), "%s/srt-host/host.ts", guard);
+    }
     snprintf(proxy, sizeof(proxy), "%s/proxy", state);
     if (access(node, X_OK) || access(helper, R_OK)) return -3;
     if (!project_home(state, name, project, home, sizeof(home))) return -5;
@@ -186,4 +194,9 @@ void od_reap_all(void) {
         if (done) return;
         usleep(10000);
     }
+}
+
+bool od_quiet(void) {
+    for (int i = 0; i < ENDING; ++i) if (ending[i]) return false;
+    return true;
 }

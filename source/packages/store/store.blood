@@ -13,8 +13,14 @@ pub extern service Store {
     /// Apply a confirmed change if its expected revision is still current.
     fn confirm(agent: i32, mode: i32, expected: i64) -> bool = "od_store_confirm"
     /// Return the session ID or -1 on error.
-    fn begin(agent: i32) -> i64 = "od_store_begin"
+    fn begin(agent: i32, project: [u8], plain: bool) -> i64 = "od_store_begin"
+    fn started(session: i64) -> bool = "od_store_started"
     /// Record a decision. Kind 1 is connect, 2 is HTTPS and 3 is HTTP.
-    fn fact(session: i64, kind: i32, allowed: bool) -> bool = "od_store_fact"
+    fn fact(session: i64, kind: i32, allowed: bool, host: [u8], method: [u8]) -> bool = "od_store_fact"
+    /// Return the label byte count, -1 on error or -2 at the end. Cursors are exclusive.
+    fn session(before: u64, mut id: u64, mut time: u64, mut agent: i32, mut containment: i32,
+               mut state: i32, mut project: [u8]) -> i32 = "od_store_session"
+    fn event(session: u64, before: u64, filter: i32, mut id: u64, mut time: u64, mut decision: i32,
+             mut source: i32, mut host: [u8], mut method: [u8]) -> i32 = "od_store_event"
     fn end_session(session: i64, code: i32) -> bool = "od_store_end_session"
 }

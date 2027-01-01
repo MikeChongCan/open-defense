@@ -1,0 +1,204 @@
+/// The desktop has no policy engine and no database. Only live, validated
+/// pages can populate the table or enable the Review action.
+namespace od_desktop
+
+@derive(Copy, Eq)
+priv enum Section { Sessions, Activity, Policy, Findings }
+@derive(Copy, Eq)
+priv enum Filter { All, Denied, Unknown }
+@derive(Copy, Eq)
+priv enum Link { Loading, Online, Offline, Lost }
+@derive(Copy, Eq)
+priv enum Action {
+    Tick, Go(Section), Show(Filter), Pick(u64), Older, Newer, Latest, Refresh,
+    Start, Stop, Review, CopyCommand, Quit,
+}
+
+priv struct Browser {
+    section: Section = .Sessions
+    filter: Filter = .All
+    link: Link = .Loading
+    seen: bool = false
+    page: od_protocol.Page = od_protocol.Page {}
+    session: od_protocol.Session = od_protocol.Session {}
+    selected: u64 = 0
+    displaced: bool = false
+    history: Vec<u64> = []
+    session_history: Vec<u64> = []
+}
+
+priv fn section_name(section: Section) -> str {
+    match section {
+        .Sessions => "Sessions",
+        .Activity => "Activity",
+        .Policy => "Policy",
+        .Findings => "Findings",
+    }
+}
+
+priv fn activity(b: Browser) -> bool {
+    b.section == .Activity && b.session.id != 0
+}
+
+priv fn request(b: Browser) -> od_protocol.Query {
+    let before = if b.history.is_empty() { 0 } else { b.history[b.history.len() - 1] }
+    if activity(b) {
+        let filter = match b.filter { .Denied => "denied", .Unknown => "unknown", .All => "" }
+        return od_protocol.Query {
+            section: "activity", session: b.session.id, filter, before, limit: od_protocol.PAGE_SIZE,
+        }
+    }
+    if b.section == .Policy || b.section == .Findings {
+        return od_protocol.Query { section: "policy", limit: 1 }
+    }
+    od_protocol.Query { section: "sessions", before, limit: od_protocol.PAGE_SIZE }
+}
+
+priv fn count(b: Browser) -> u64 {
+    if b.page.section == "activity" { b.page.events.len() } else { b.page.sessions.len() }
+}
+
+priv fn row_id(b: Browser, index: u64) -> u64 {
+    if index >= count(b) { return 0 }
+    if b.page.section == "activity" { b.page.events[index].id } else { b.page.sessions[index].id }
+}
+
+priv fn pick(mut b: Browser, index: u64) {
+    if index >= count(b) { return }
+    b.selected = index
+    if b.page.section == "sessions" {
+        b.session = b.page.sessions[index].clone()
+    }
+}
+
+priv fn reload(mut b: Browser) {
+    b.page = od_protocol.Page {}
+    b.selected = 0
+    b.displaced = false
+    b.link = .Loading
+}
+
+priv fn lost(mut b: Browser, connected: bool) {
+    reload(mut b)
+    b.link = if b.seen || connected { .Lost } else { .Offline }
+    b.session = od_protocol.Session {}
+    b.history.clear()
+    b.session_history.clear()
+}
+
+/// Return true to discard any in-flight reply and issue the new query.
+priv fn navigate(mut b: Browser, action: Action) -> bool {
+    match action {
+        .Go(section) => {
+            if b.section == section { return false }
+            if b.section == .Sessions { b.session_history = b.history.clone() }
+            b.section = section
+            b.history = if section == .Sessions { b.session_history.clone() } else { [] }
+        }
+        .Show(filter) => {
+            if !activity(b) || b.filter == filter { return false }
+            b.filter = filter
+            b.history.clear()
+        }
+        .Older => {
+            if !b.page.more || count(b) == 0 { return false }
+            let last = row_id(b, count(b) - 1)
+            b.history.push(last)
+        }
+        .Newer => {
+            if b.history.is_empty() { return false }
+            let _ = b.history.pop() ?? 0
+        }
+        .Latest => b.history.clear()
+        .Pick(index) => {
+            if index < count(b) { b.displaced = false }
+            pick(mut b, index)
+            return false
+        }
+        .Refresh => return true,
+        _ => return false,
+    }
+    if b.section == .Sessions && (action == .Older || action == .Newer || action == .Latest) {
+        b.session = od_protocol.Session {}
+    }
+    reload(mut b)
+    true
+}
+
+priv fn valid_rows(page: od_protocol.Page, q: od_protocol.Query) -> bool {
+    let events = q.section == "activity"
+    let rows = if events { page.events.len() } else { page.sessions.len() }
+    if page.v != 1 || page.section != q.section || rows > q.limit || (page.more && rows != q.limit) ||
+       (!events && !page.events.is_empty()) ||
+       (events && (page.sessions.len() != 1 || page.sessions[0].id != q.session)) { return false }
+    if q.section == "policy" {
+        if !page.sessions.is_empty() { return false }
+        if (od_protocol.mode_id(page.claude) < 0 && page.claude != "unknown") ||
+           (od_protocol.mode_id(page.codex) < 0 && page.codex != "unknown") { return false }
+        return (page.pending_agent.is_empty() && page.pending_mode.is_empty()) ||
+            (od_protocol.agent_id(page.pending_agent) != 0 && od_protocol.mode_id(page.pending_mode) >= 0)
+    }
+    if !page.claude.is_empty() || !page.codex.is_empty() ||
+       !page.pending_agent.is_empty() || !page.pending_mode.is_empty() { return false }
+    let cursor = if events { 0 } else { q.before }
+    for session in page.sessions {
+        if session.id == 0 || session.id > od_protocol.MAX_ID || (cursor != 0 && session.id >= cursor) {
+            return false
+        }
+        if (od_protocol.agent_id(session.agent) == 0 && session.agent != "unknown") ||
+           session.project.len() > 130 { return false }
+        match session.containment { "contained" | "uncontained" | "unknown" => {}, _ => return false }
+        match session.state {
+            "starting" | "running" | "interrupted" | "finished" | "failed" | "unknown" => {},
+            _ => return false,
+        }
+        cursor = session.id
+    }
+    cursor = q.before
+    for event in page.events {
+        if event.id == 0 || event.id > od_protocol.MAX_ID || (cursor != 0 && event.id >= cursor) ||
+            (q.filter == "denied" && event.decision != "deny") ||
+            (q.filter == "unknown" && event.source != "unknown" &&
+             !event.host.is_empty() && !event.method.is_empty()) { return false }
+        if event.host.len() > 253 || event.method.len() > 12 { return false }
+        match event.decision { "deny" | "allow" | "unknown" => {}, _ => return false }
+        match event.source { "enforced" | "observed" | "unknown" => {}, _ => return false }
+        cursor = event.id
+    }
+    true
+}
+
+/// Preserve selection by database identity when a new row arrives above it.
+/// A click on Activity before the first session loads resolves that session first.
+priv fn accept_page(mut b: Browser, move page: od_protocol.Page) -> bool {
+    let q = request(b)
+    if !valid_rows(page, q) {
+        lost(mut b, true)
+        return false
+    }
+    let previous = if page.section == "sessions" { b.session.id } else { row_id(b, b.selected) }
+    b.page = move page
+    b.link = .Online
+    b.seen = true
+    b.selected = 0
+    if b.page.section == "sessions" && b.page.sessions.is_empty() { b.session = od_protocol.Session {} }
+    if b.page.section == "activity" { b.session = b.page.sessions[0].clone() }
+    for i in 0..count(b) {
+        if row_id(b, i) == previous { b.selected = i }
+    }
+    let selected = b.selected
+    pick(mut b, selected)
+    if b.page.section == "sessions" && previous != 0 && b.session.id != 0 && b.session.id != previous {
+        b.displaced = true
+    }
+    if b.page.section == "sessions" && activity(b) {
+        reload(mut b)
+        return true
+    }
+    false
+}
+
+priv fn can_review(b: Browser) -> bool {
+    b.link == .Online && b.section == .Policy && b.page.section == "policy" &&
+        od_protocol.agent_id(b.page.pending_agent) != 0 && od_protocol.mode_id(b.page.pending_mode) >= 0
+}

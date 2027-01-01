@@ -1,0 +1,76 @@
+#!/bin/bash
+# Build a complete, ad-hoc-signed app. No login job, GUI or signing account.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+case ${1:-} in
+  '') scripts/build ;;
+  --built) [[ $# == 1 ]] ;; # CI has just built and tested these binaries.
+  *) echo 'usage: scripts/bundle [--built]' >&2; exit 2 ;;
+esac
+version=$(.build/open-defense --version)
+version=${version#open-defense }
+cache="$PWD/.build/runtime-cache"
+mkdir -p "$cache"
+sparkle=Sparkle-2.11.2.tar.xz
+sha=5bf1bedbee125ed4de7fa2499969976ba5bd8e2a5bd0c2e3a6ad8757178ac528
+url="https://github.com/sparkle-project/Sparkle/releases/download/2.11.2/$sparkle"
+work=$(mktemp -d "$PWD/.build/bundle.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+if [[ ! -f $cache/$sparkle ]]; then
+  curl --fail --silent --show-error --location --retry 3 --proto '=https' "$url" -o "$work/$sparkle"
+  mv "$work/$sparkle" "$cache/$sparkle"
+fi
+(cd "$cache" && printf '%s  %s\n' "$sha" "$sparkle" | shasum -a 256 -c -)
+mkdir "$work/sdk"
+tar -xf "$cache/$sparkle" -C "$work/sdk"
+app="$work/Open Defense.app"
+contents="$app/Contents"
+frameworks="$contents/Frameworks"
+resources="$contents/Resources"
+runtime="$resources/srt-host"
+bin="$contents/MacOS"
+mkdir -p "$frameworks" "$runtime" "$bin"
+ditto --noextattr --noqtn --norsrc "$work/sdk/Sparkle.framework" "$frameworks/Sparkle.framework"
+cp "$work/sdk/LICENSE" "$resources/Sparkle-LICENSE"
+cp LICENSE-APACHE LICENSE-MIT "$resources"
+# Sparkle.framework uses @rpath. The adapter can only resolve the sibling copy.
+/usr/bin/clang -arch arm64 -mmacosx-version-min=15.0 -dynamiclib -fobjc-arc -Wall -Wextra -Werror \
+  -Wno-unused-parameter -F"$work/sdk" -framework AppKit -framework Sparkle \
+  -Wl,-rpath,@loader_path -install_name @rpath/OpenDefenseUpdates.dylib \
+  source/packages/updates/sparkle.m -o "$frameworks/OpenDefenseUpdates.dylib"
+/usr/bin/clang -arch arm64 -mmacosx-version-min=15.0 -Wall -Wextra -Werror \
+  -framework CoreFoundation -framework ServiceManagement \
+  source/packages/updates/{guard,installer}.c -o "$bin/open-defense-update-guard"
+cp .build/open-defense-desktop "$bin/Open Defense"
+cp .build/open-defense .build/open-defense-daemon .build/srt-host/node "$bin"
+cp .build/srt-host/LICENSE "$runtime"
+# Copy exactly the inputs in this checkout. Discard stale build-cache modules.
+cp source/srt-host/{package.json,package-lock.json,*.mjs,*.ts} "$runtime"
+ditto --noextattr --noqtn --norsrc .build/srt-host/node_modules "$runtime/node_modules"
+# The CLI shim and non-macOS sandbox helpers are not used on macOS.
+rm -rf "$runtime/node_modules/.bin" "$runtime/node_modules/@anthropic-ai/sandbox-runtime/vendor"
+find "$runtime/node_modules" -type f -exec chmod a-x {} +
+icons="$work/OpenDefense.iconset"
+mkdir "$icons"
+for size in 16 32 128 256 512; do
+  for scale in 1 2; do
+    pixels=$((size * scale))
+    suffix=''
+    if [[ $scale == 2 ]]; then suffix=@2x; fi
+    sips -z "$pixels" "$pixels" artwork/OpenDefense.png \
+      --out "$icons/icon_${size}x${size}${suffix}.png" >/dev/null
+  done
+done
+iconutil --convert icns "$icons" --output "$resources/OpenDefense.icns"
+python3 -B packaging/info.py "$contents" "$version"
+plutil -lint "$contents/Info.plist" packaging/node.entitlements
+scripts/check-bundle-runtime "$app"
+scripts/sign-bundle "$app" -
+"$bin/node" --version
+# Keep the matching tools outside the app for scripts/release.
+mkdir -p .build/sparkle/bin
+cp "$work/sdk/bin/"{generate_appcast,generate_keys,sign_update} .build/sparkle/bin/
+output="$PWD/.build/Open Defense.app"
+if [[ -e $output ]]; then mv "$output" "$work/previous.app"; fi
+mv "$app" "$output"
+echo "Built .build/Open Defense.app ($version)"

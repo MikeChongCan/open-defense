@@ -1,0 +1,117 @@
+namespace od_daemon
+
+/// Do not retain paths, credentials, URL syntax or arbitrary HTTP verbs.
+priv fn destination(host: str) -> str {
+    if host.len() > 253 || host.is_empty() { return "" }
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') &&
+           c != '-' && c != '.' && c != ':' && c != '[' && c != ']' { return "" }
+    }
+    host.clone()
+}
+
+priv fn verb(q: od_protocol.Question) -> str {
+    if q.kind == "connect" { return "CONNECT" }
+    match q.method {
+        "GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "PATCH" | "OPTIONS" | "TRACE" => q.method.clone(),
+        _ => "",
+    }
+}
+
+priv fn sessions(q: od_protocol.Query, mut page: od_protocol.Page) -> bool needs { od_store.Store } {
+    // Activity needs one exact session, even if no events match. Store.session
+    // uses an exclusive cursor and zero addresses the highest possible ID.
+    let exact = q.section == "activity"
+    let before = if !exact { q.before } else if q.session == od_protocol.MAX_ID { 0 } else { q.session + 1 }
+    let bytes = Vec.filled<u8>(130, 0)
+    for i in 0..=q.limit {
+        let id: u64 = 0
+        let started: u64 = 0
+        let agent: i32 = 0
+        let protection: i32 = -1
+        let state: i32 = 0
+        let n = od_store.Store.session(before, mut id, mut started, mut agent, mut protection, mut state, mut bytes)
+        if n == -2 { return !exact }
+        if n < 0 || n > 130 || (exact && id != q.session) { return false }
+        if i == q.limit {
+            page.more = true
+            break
+        }
+        let item = od_protocol.Session {
+            id, started,
+            agent: match agent { 1 => "claude", 2 => "codex", _ => "unknown" },
+            project: std.text.from_utf8_slice(bytes[0..n.to_u64()]) ?? "",
+            containment: match protection { 1 => "contained", 0 => "uncontained", _ => "unknown" },
+            state: match state {
+                0 if protection < 0 => "starting",
+                0 => "running",
+                1 => "interrupted",
+                2 => "finished",
+                3 => "failed",
+                _ => "unknown",
+            },
+        }
+        page.sessions.push(move item)
+        if exact { return true }
+        before = id
+    }
+    true
+}
+
+priv fn activity(q: od_protocol.Query, mut page: od_protocol.Page) -> bool needs { od_store.Store } {
+    let before = q.before
+    let filter: i32 = match q.filter { "denied" => 1, "unknown" => 2, _ => 0 }
+    let bytes = Vec.filled<u8>(253, 0)
+    let method = Vec.filled<u8>(13, 0)
+    for i in 0..=q.limit {
+        let id: u64 = 0
+        let time: u64 = 0
+        let decision: i32 = -1
+        let source: i32 = 0
+        let n = od_store.Store.event(q.session, before, filter, mut id, mut time, mut decision,
+                                     mut source, mut bytes, mut method)
+        if n == -2 { return true }
+        if n < 0 || n > 253 { return false }
+        if i == q.limit {
+            page.more = true
+            break
+        }
+        let end = std.bytes.find_byte(method, 0, method.len(), 0)
+        let item = od_protocol.Event {
+            id, time,
+            host: std.text.from_utf8_slice(bytes[0..n.to_u64()]) ?? "",
+            method: std.text.from_utf8_slice(method[0..end]) ?? "",
+            decision: match decision { 0 => "deny", 1 => "allow", _ => "unknown" },
+            source: match source { 1 => "enforced", 2 => "observed", _ => "unknown" },
+        }
+        page.events.push(move item)
+        before = id
+    }
+    true
+}
+
+priv fn current(agent: i32) -> str needs { od_store.Store } {
+    match od_store.Store.policy(agent) { 0 => "offline", 1 => "provider", _ => "unknown" }
+}
+
+/// Only a verified review connection can claim a ticket. This snapshot never returns one.
+priv fn query(fd: i32, line: str, pending: Pending, now: u64) -> bool needs { std.sys.Net, od_store.Store } {
+    let q = std.json.decode<od_protocol.Query>(line) ?? od_protocol.Query {}
+    if !od_protocol.valid_query(q) || std.json.encode(q) != line { return deny(fd) }
+    let page = od_protocol.Page { section: q.section.clone() }
+    if q.section == "sessions" {
+        if !sessions(q, mut page) { return deny(fd) }
+    } else if q.section == "activity" {
+        if !sessions(q, mut page) || !activity(q, mut page) { return deny(fd) }
+    } else {
+        page.claude = current(1)
+        page.codex = current(2)
+        if now < pending.until && pending.revision == od_store.Store.revision() {
+            page.pending_agent = pending.agent.clone()
+            page.pending_mode = pending.mode.clone()
+        }
+    }
+    let _ = od_ipc.send(fd, std.json.encode(page))
+    false
+}

@@ -1,0 +1,15 @@
+#!/bin/bash
+# Check both the staged application and the extracted dry-run archive.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+contents="${1:?app path}/Contents"
+account="$contents/Resources/srt-host/account.mjs"
+if [[ ! -f $account || -L $account ]] || ! cmp -s source/srt-host/account.mjs "$account"; then
+  echo 'Missing or changed release account module.' >&2
+  exit 1
+fi
+modules=$(find "$contents" \( -name account.mjs -o -name .build -o -path '*/test/srt-host' \) -print)
+if [[ $modules != "$account" ]]; then
+  echo 'Unexpected module or test build inside the app.' >&2
+  exit 1
+fi

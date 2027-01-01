@@ -1,5 +1,8 @@
 namespace od_protocol
 
+/// The CLI reports this version to the bundler.
+pub const VERSION: str = "0.0.1"
+
 /// Stable identifiers at the two native boundaries. Zero is never an agent.
 pub fn agent_id(name: str) -> i32 {
     match name {

@@ -1,13 +1,14 @@
 Package {
     name: "od_cli"
     entry: "od_cli.main"
-    caps: [.Env, .Stdio, .Net, .Fs]
+    caps: [.Env, .Stdio, .Net, .Fs, .Clock]
     deps: [
+        Dep { name: "od_updates", allow_ffi: true },
         Dep { name: "od_protocol" }
         Dep { name: "od_ipc", caps: [.Env, .Net] }
     ]
     ffi: Ffi {
-        symbols: ["od_relay", "od_plain", "getcwd"]
+        symbols: ["od_relay", "od_plain", "od_plain_supervise", "getcwd"]
         macos: Link { c_sources: ["terminal.c"] }
     }
 }

@@ -17,7 +17,7 @@ const system = [
 ]
 // A deny inside a project cannot protect an ancestor selected as the project.
 const privateFolders = new Set(['.claude', '.agents', '.codex', '.git', '.ssh', 'keychains', '.open-defense'])
-export const protectedNames = ['.claude', '.agents', '.codex', '.husky',
+export const protectedNames = ['.claude', '.agents', '.codex', '.husky', '.open-defense',
   '.claude-plugin', '.codex-plugin', '.cursor-plugin', '.worktreeinclude', '.mcp.json', '.claude.json',
   'AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md']
 // The agent can change only this state in its private home. Settings, hooks,
@@ -199,7 +199,7 @@ export async function prepare(paths, args, ask, filter, maskedLogin) {
       throw new Error('Sandbox or session certificate unavailable')
     // The helper file is public test data. It must be readable here and
     // inaccessible in both the preflight and the actual agent invocation.
-    const marker = join(paths.guard, 'srt-host', 'host.ts')
+    const marker = join(import.meta.dirname, 'host.ts')
     accessSync(marker, constants.R_OK)
     const gate = 'if ( : < ' + quote(marker) + ' ) 2>/dev/null; then exit 125; fi\n' +
       '[ -n "$HTTPS_PROXY" ] && [ -n "$NODE_EXTRA_CA_CERTS" ] || exit 125\n'

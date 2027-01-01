@@ -3,6 +3,9 @@ namespace od_daemon
 priv extern service Darwin {
     fn setup(state: [u8]) -> bool = "od_setup"
     fn stopping() -> bool = "od_stopping"
+    fn manage() -> bool = "od_manage"
+    fn draining() -> bool = "od_draining"
+    fn quiet() -> bool = "od_quiet"
     fn cleanup() = "od_cleanup"
     fn is_desktop(fd: i32) -> bool = "od_is_desktop"
     fn spawn(state: [u8], project: [u8], binary: [u8], agent: i32, mut channel: i32, mut terminal: i32) -> i32 = "od_spawn"

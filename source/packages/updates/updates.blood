@@ -1,0 +1,14 @@
+namespace od_updates
+
+/// The daemon and each independent uncontained run hold a shared lease until exit.
+pub extern service Lease {
+    fn enter(dir: [u8]) -> i32 = "od_enter"
+    fn leave(fd: i32) = "od_leave"
+}
+
+pub extern service Updater {
+    fn init(dir: [u8], menu: bool) -> bool = "od_update_init"
+    fn busy() -> bool = "od_update_busy"
+    /// 0 idle, 2 preparing, 3 cancelled, 4 relaunching. Call only on the main thread.
+    fn step() -> i32 = "od_update_step"
+}

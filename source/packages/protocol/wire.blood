@@ -29,6 +29,7 @@ pub struct Question {
     pub host: str = "",
     pub port: u64 = 0,
     pub code: u64 = 0,
+    pub method: str = "",
 }
 
 @derive(std.Json, Eq)
@@ -36,4 +37,53 @@ pub struct Answer {
     pub v: u64 = 1,
     pub seq: u64 = 0,
     pub decision: str = "",
+}
+
+@derive(std.Json, Eq)
+pub struct Query {
+    pub v: u64 = 1,
+    pub section: str = "",
+    pub session: u64 = 0,
+    pub before: u64 = 0,
+    pub filter: str = "",
+    pub limit: u64 = 0,
+}
+
+@derive(std.Json, Eq)
+pub struct Session {
+    pub id: u64 = 0,
+    pub agent: str = "",
+    pub project: str = "",
+    pub started: u64 = 0,
+    pub state: str = "",
+    pub containment: str = "",
+}
+
+@derive(std.Json, Eq)
+pub struct Event {
+    pub id: u64 = 0,
+    pub time: u64 = 0,
+    pub host: str = "",
+    pub method: str = "",
+    pub decision: str = "",
+    pub source: str = "",
+}
+
+@derive(std.Json, Eq)
+pub struct Page {
+    pub v: u64 = 1,
+    pub section: str = "",
+    pub sessions: Vec<Session> = [],
+    pub events: Vec<Event> = [],
+    pub more: bool = false,
+    pub claude: str = "",
+    pub codex: str = "",
+    pub pending_agent: str = "",
+    pub pending_mode: str = "",
+}
+
+@derive(std.Json, Eq, Copy)
+pub struct Exit {
+    pub v: u64 = 1,
+    pub code: u64 = 0,
 }
